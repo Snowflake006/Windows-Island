@@ -137,16 +137,13 @@ impl crate::Instance for super::Instance {
         &self,
         _surface_hint: Option<&super::Surface>,
     ) -> Vec<crate::ExposedAdapter<super::Api>> {
-        let expose = |raw| {
-            super::Adapter::expose(raw, &self.library, self.flags, self.dxc_container.clone())
-        };
-        if let Some(adapters) = auxil::dxgi::factory::hybrid_power_saving_adapters(&self.factory) {
-            return adapters.into_iter().find_map(expose).into_iter().collect();
-        }
+        let adapters = auxil::dxgi::factory::enumerate_adapters(self.factory.clone());
 
-        auxil::dxgi::factory::enumerate_adapters(self.factory.clone())
+        adapters
             .into_iter()
-            .filter_map(expose)
+            .filter_map(|raw| {
+                super::Adapter::expose(raw, &self.library, self.flags, self.dxc_container.clone())
+            })
             .collect()
     }
 }

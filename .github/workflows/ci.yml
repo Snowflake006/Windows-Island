@@ -9,10 +9,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --locked --all-targets --features record
-      - run: cargo test --locked --lib companion -- --test-threads=1
-      - run: 'cargo test --locked --lib updates:: -- --test-threads=1'
-      - run: cargo test --locked --lib bar_layout::tests -- --test-threads=1
+      - run: cargo check --locked --all-targets --features record,sdk-js,sdk-material
+      - run: cargo test --locked --all-targets --features record,sdk-js,sdk-material -- --test-threads=1
+      - run: node --test tests/codex-tasks.test.mjs tests/deepseek-harness.test.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -B -m unittest discover -s vendor/halo-battery -p 'test_*.py'
       - name: Update replacement and data preservation
         shell: pwsh
         run: ./tests/update_installer.ps1

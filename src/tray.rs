@@ -18,12 +18,14 @@ use std::time::Duration;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR,
+    CloseHandle, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM, ERROR_ALREADY_EXISTS,
+    ERROR_FILE_NOT_FOUND,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, REG_SAM_FLAGS,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegOpenKeyExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_BINARY,
+    RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::{CreateMutexW, ExitProcess};
 use windows::Win32::UI::Shell::{
@@ -31,6 +33,8 @@ use windows::Win32::UI::Shell::{
     NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::model::AutostartState;
 
 /// 原版的托盘回调消息。
 pub const WM_TRAY: u32 = WM_APP + 9;
@@ -50,6 +54,9 @@ const TIMER_MENU: usize = 12;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("Daozai");
+const STARTUP_APPROVED_RUN: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+const RUN_COMMAND_MAX: usize = 260;
 const MUTEX_NAME: PCWSTR = w!("Local\\Daozai.SingleInstance");
 
 pub fn local_preview() -> bool {
@@ -69,12 +76,11 @@ fn tray_class() -> PCWSTR {
 pub struct State {
     pub pet: bool,
     pub minimal: bool,
-    pub autostart: bool,
 }
 
-/// 菜单固定中文：启动 / 吉祥物 / 极简 / —— / 设置 / 关于 / 退出。
+/// 菜单顺序由项 ID 确定，显示文案跟随界面语言。
 fn labels() -> [&'static str; 6] {
-    ["开机启动", "吉祥物", "极简刘海", "关于 Windows Island", "退出", "设置…"]
+    [crate::tr!("开机启动", "Launch at startup"), crate::tr!("吉祥物", "Mascot"), crate::tr!("极简刘海", "Minimal notch"), crate::tr!("关于岛仔", "About Daozai"), crate::tr!("退出", "Quit"), crate::tr!("设置…", "Settings…")]
 }
 
 struct Ctx {
@@ -99,7 +105,7 @@ pub enum Event {
     OpenSettings,
     OpenCalendar,
     ToggleMinimal,
-    ToggleAutostart,
+    SetAutostart(bool),
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -189,8 +195,11 @@ fn remove_icon(hwnd: HWND) {
     }
 }
 
-fn popup_menu(state: State) -> windows::core::Result<HMENU> {
-    let text = labels();
+fn popup_menu(state: State, autostart: AutostartState) -> windows::core::Result<HMENU> {
+    let mut text = labels();
+    if autostart == AutostartState::DisabledByWindows {
+        text[0] = crate::tr!("开机启动（Windows 已禁用）", "Launch at startup (disabled in Windows)");
+    }
     let wide: Vec<Vec<u16>> = text.iter().map(|s| wide(s)).collect();
     unsafe {
         let menu = CreatePopupMenu()?;
@@ -204,7 +213,7 @@ fn popup_menu(state: State) -> windows::core::Result<HMENU> {
                 MF_STRING
             }
         };
-        append(check(state.autostart), CMD_START, PCWSTR(wide[0].as_ptr()));
+        append(check(autostart == AutostartState::On), CMD_START, PCWSTR(wide[0].as_ptr()));
         append(check(state.pet), CMD_MASCOT, PCWSTR(wide[1].as_ptr()));
         append(check(state.minimal), CMD_MINIMAL, PCWSTR(wide[2].as_ptr()));
         append(MF_SEPARATOR, 0, PCWSTR::null());
@@ -236,11 +245,12 @@ fn menu_items(menu: HMENU) -> Vec<(String, bool, bool)> {
 }
 
 fn about() {
-    let text = wide(&format!(
-        "Windows Island {}\n\nWindows 桌面灵动岛小助手\n退出请右键托盘图标，选择「退出」。",
-        env!("CARGO_PKG_VERSION")
+    let text = wide(&crate::tr!(
+        "岛仔 {version}\n\nWindows 桌面灵动岛小助手\n退出请右键托盘图标，选择「退出」。",
+        "Daozai {version}\n\nA desktop island for Windows.\nTo quit, right-click the tray icon and select Quit.";
+        version=env!("CARGO_PKG_VERSION")
     ));
-    let title = wide("关于 Windows Island");
+    let title = wide(crate::tr!("关于岛仔", "About Daozai"));
     unsafe {
         MessageBoxW(
             None,
@@ -251,14 +261,14 @@ fn about() {
     }
 }
 
-fn dump_menu(hwnd: HWND, ctx: &Ctx, menu: HMENU) {
+fn dump_menu(hwnd: HWND, ctx: &Ctx, menu: HMENU, autostart: AutostartState) {
     if let Ok(path) = std::env::var("DAOZAI_TRAY_DUMP") {
         let state = ctx.state();
         let mut body = String::new();
         body.push_str(&format!("hwnd=0x{:X}\n", hwnd.0 as usize));
         body.push_str(&format!("icon_added={}\n", ctx.added.load(Ordering::Relaxed)));
         body.push_str(&format!("icon_adds={}\n", ctx.adds.load(Ordering::Relaxed)));
-        body.push_str(&format!("autostart={}\n", state.autostart));
+        body.push_str(&format!("autostart={}\n", autostart == AutostartState::On));
         body.push_str(&format!("pet={}\nminimal={}\n", state.pet, state.minimal));
         for (i, (text, checked, sep)) in menu_items(menu).into_iter().enumerate() {
             if sep {
@@ -272,8 +282,9 @@ fn dump_menu(hwnd: HWND, ctx: &Ctx, menu: HMENU) {
 }
 
 fn show_menu_at(hwnd: HWND, ctx: &Ctx, x: i32, y: i32) {
-    let Ok(menu) = popup_menu(ctx.state()) else { return };
-    dump_menu(hwnd, ctx, menu);
+    let autostart = autostart_status();
+    let Ok(menu) = popup_menu(ctx.state(), autostart) else { return };
+    dump_menu(hwnd, ctx, menu, autostart);
     unsafe {
         // 不先给前台，菜单会因为焦点切换立刻消失
         let _ = SetForegroundWindow(hwnd);
@@ -294,7 +305,7 @@ fn show_menu_at(hwnd: HWND, ctx: &Ctx, x: i32, y: i32) {
         let _ = DestroyMenu(menu);
         match cmd {
             CMD_START => {
-                let _ = ctx.tx.send(Event::ToggleAutostart);
+                let _ = ctx.tx.send(Event::SetAutostart(autostart != AutostartState::On));
             }
             CMD_MASCOT => {
                 let _ = ctx.tx.send(Event::TogglePet);
@@ -339,8 +350,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if msg == WM_APP+4 {return LRESULT(ctx.tx.send(Event::OpenSettings).is_ok() as isize);}
     if msg == WM_APP+5 {return LRESULT(ctx.tx.send(Event::OpenCalendar).is_ok() as isize);}
     if msg == WM_TRAY_DUMP {
-        if let Ok(menu) = popup_menu(ctx.state()) {
-            dump_menu(hwnd, ctx, menu);
+        let autostart = autostart_status();
+        if let Ok(menu) = popup_menu(ctx.state(), autostart) {
+            dump_menu(hwnd, ctx, menu, autostart);
             unsafe {
                 let _ = DestroyMenu(menu);
             }
@@ -385,15 +397,9 @@ impl Tray {
 }
 
 impl Tray {
-    pub fn start(state: State) -> Option<Self> {
-        Self::start_async(state, || {}, || {})?.recv_timeout(Duration::from_secs(3)).ok()
-    }
+    pub fn start(state: State) -> Option<Self> { Self::start_async(state, || {}, || {})?.recv_timeout(Duration::from_secs(3)).ok() }
 
-    pub(crate) fn start_async(
-        state: State,
-        before_exit: impl Fn() + Send + 'static,
-        wake: impl FnOnce() + Send + 'static,
-    ) -> Option<Receiver<Self>> {
+    pub(crate) fn start_async(state: State, before_exit: impl Fn() + Send + 'static, wake: impl FnOnce() + Send + 'static) -> Option<Receiver<Self>> {
         let shared = Arc::new(Mutex::new(state));
         let (event_tx, event_rx) = channel();
         let (ready_tx, ready_rx) = channel();
@@ -520,7 +526,7 @@ pub fn play_health_sound() {
     unsafe { let _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP); }
 }
 
-/// 单实例：已有Windows Island实例时返回 false。
+/// 单实例：已有岛仔实例时返回 false。
 pub fn single_instance() -> bool {
     let mutex = if local_preview() { w!("Local\\Daozai.Preview.SingleInstance") } else { MUTEX_NAME };
     unsafe {
@@ -540,115 +546,98 @@ pub fn single_instance() -> bool {
     }
 }
 
-// Explorer keeps the Startup Apps switch separately from the Run command.
-#[cfg(target_pointer_width = "64")]
-const STARTUP_APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
-#[cfg(target_pointer_width = "32")]
-const STARTUP_APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32");
-
-fn with_startup_key<T>(
-    subkey: PCWSTR,
-    access: REG_SAM_FLAGS,
-    operation: impl FnOnce(HKEY) -> Result<T, WIN32_ERROR>,
-) -> Result<T, WIN32_ERROR> {
+fn run_key(user: HKEY) -> Option<HKEY> {
     unsafe {
         let mut key = HKEY::default();
-        let status = RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, access, &mut key);
-        if status != ERROR_SUCCESS {
-            return Err(status);
-        }
-        let result = operation(key);
-        let _ = RegCloseKey(key);
-        result
+        let rc = RegCreateKeyExW(
+            user,
+            RUN_KEY,
+            0,
+            PCWSTR::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        );
+        (rc.0 == 0).then_some(key)
     }
 }
 
-fn read_startup_value(key: PCWSTR, expected_type: REG_VALUE_TYPE) -> Result<Vec<u8>, WIN32_ERROR> {
-    with_startup_key(key, KEY_QUERY_VALUE, |key| unsafe {
-        let mut bytes = vec![0; 522];
-        let mut count = bytes.len() as u32;
-        let mut kind = REG_VALUE_TYPE::default();
-        let status = RegQueryValueExW(key, RUN_VALUE, None, Some(&mut kind), Some(bytes.as_mut_ptr()), Some(&mut count));
-        if status != ERROR_SUCCESS {
-            return Err(status);
-        }
-        if kind != expected_type {
-            return Ok(Vec::new());
-        }
-        bytes.truncate(count as usize);
-        Ok(bytes)
-    })
+fn registered_autostart_path(user: HKEY) -> Option<std::path::PathBuf> {
+    let mut value = [0u16; RUN_COMMAND_MAX + 1];
+    let mut size = std::mem::size_of_val(&value) as u32;
+    unsafe {
+        RegGetValueW(user, RUN_KEY, RUN_VALUE, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, None,
+            Some(value.as_mut_ptr().cast()), Some(&mut size)).ok().ok()?;
+    }
+    let length = value.iter().position(|&unit| unit == 0)?;
+    let command = String::from_utf16(&value[..length]).ok()?;
+    let command = command.trim();
+    let path = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?.0,
+        None => command,
+    };
+    let path = std::path::PathBuf::from(path);
+    path.is_absolute().then_some(path)
 }
 
-fn delete_startup_value(subkey: PCWSTR) -> Result<(), WIN32_ERROR> {
-    match with_startup_key(subkey, KEY_SET_VALUE, |key| unsafe {
-        let status = RegDeleteValueW(key, RUN_VALUE);
-        if status == ERROR_SUCCESS { Ok(()) } else { Err(status) }
-    }) {
-        Err(ERROR_FILE_NOT_FOUND) => Ok(()),
-        result => result,
+fn autostart_status_for(user: HKEY) -> AutostartState {
+    let Some(path) = registered_autostart_path(user) else { return AutostartState::Off };
+    let mut approval = [0u8; 12];
+    let mut size = approval.len() as u32;
+    // Windows 单独保存启动应用的启用状态。仅识别已知禁用值，交由系统设置修改。
+    let rc = unsafe {
+        RegGetValueW(user, STARTUP_APPROVED_RUN, RUN_VALUE, RRF_RT_REG_BINARY, None,
+            Some(approval.as_mut_ptr().cast()), Some(&mut size))
+    };
+    if rc.0 == 0 && size == 12 && matches!(approval[..4], [3 | 7, 0, 0, 0]) {
+        AutostartState::DisabledByWindows
+    } else if path.is_file() {
+        AutostartState::On
+    } else {
+        AutostartState::Off
     }
 }
 
-fn startup_command(exe: &Path) -> Vec<u8> {
-    let quote = u16::from(b'"');
-    std::iter::once(quote)
-        .chain(exe.as_os_str().encode_wide())
-        .chain([quote, 0])
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-fn startup_approved() -> bool {
-    match read_startup_value(STARTUP_APPROVED, REG_BINARY) {
-        Ok(value) => !matches!(value.first(), Some(3 | 7)),
-        Err(ERROR_FILE_NOT_FOUND) => true,
-        Err(_) => false,
-    }
-}
-
-pub fn autostart_enabled() -> bool {
-    std::env::current_exe().ok().is_some_and(|exe| {
-        exe.is_file()
-            && read_startup_value(RUN_KEY, REG_SZ).is_ok_and(|value| value == startup_command(&exe))
-            && startup_approved()
-    })
+pub fn autostart_status() -> AutostartState {
+    autostart_status_for(HKEY_CURRENT_USER)
 }
 
 pub fn set_autostart(on: bool) -> Result<(), String> {
-    if !on {
-        return delete_startup_value(RUN_KEY).map_err(|status| format!("无法关闭开机启动（{}）", status.0));
-    }
+    set_autostart_for(HKEY_CURRENT_USER, on)
+}
 
-    let exe = std::env::current_exe().map_err(|error| format!("找不到当前程序路径：{error}"))?;
-    let command = startup_command(&exe);
-    if command.len() > 522 {
-        return Err("程序路径过长，请将 Windows Island 移到较短的路径后再开启开机启动".into());
-    }
-
-    let status = unsafe {
-        let mut key = HKEY::default();
-        let status = RegCreateKeyExW(
-            HKEY_CURRENT_USER, RUN_KEY, 0, PCWSTR::null(), REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE, None, &mut key, None,
-        );
-        if status != ERROR_SUCCESS {
-            return Err(format!("无法打开开机启动项（{}）", status.0));
+fn set_autostart_for(user: HKEY, on: bool) -> Result<(), String> {
+    unsafe {
+        if on {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            if registered_autostart_path(user).as_ref() == Some(&exe) {
+                return Ok(());
+            }
+            let value = format!("\"{}\"", exe.display());
+            let utf16 = wide(&value);
+            if utf16.len() > RUN_COMMAND_MAX + 1 {
+                return Err(crate::tr!("程序路径过长，无法设为开机启动", "The app path is too long for Windows startup").into());
+            }
+            let bytes = std::slice::from_raw_parts(utf16.as_ptr() as *const u8, utf16.len() * 2);
+            let key = run_key(user).ok_or_else(|| crate::tr!("无法打开 Windows 启动项", "Could not access Windows startup entries").to_string())?;
+            let rc = RegSetValueExW(key, RUN_VALUE, 0, REG_SZ, Some(bytes));
+            let _ = RegCloseKey(key);
+            if rc.0 != 0 {
+                return Err(crate::tr!("无法登记 Windows 启动项（{}）", "Could not register the Windows startup entry ({})"; rc.0));
+            }
+        } else {
+            let mut key = HKEY::default();
+            let mut rc = RegOpenKeyExW(user, RUN_KEY, 0, KEY_SET_VALUE, &mut key);
+            if rc.0 == 0 {
+                rc = RegDeleteValueW(key, RUN_VALUE);
+                let _ = RegCloseKey(key);
+            }
+            if rc.0 != 0 && rc != ERROR_FILE_NOT_FOUND {
+                return Err(crate::tr!("无法移除 Windows 启动项（{}）", "Could not remove the Windows startup entry ({})"; rc.0));
+            }
         }
-        let status = RegSetValueExW(key, RUN_VALUE, 0, REG_SZ, Some(&command));
-        let _ = RegCloseKey(key);
-        status
-    };
-    if status != ERROR_SUCCESS {
-        return Err(format!("无法写入开机启动项（{}）", status.0));
-    }
-
-    if !startup_approved() {
-        delete_startup_value(STARTUP_APPROVED)
-            .map_err(|status| format!("Windows 禁用了此启动项（{}），请在系统的启动应用中启用", status.0))?;
-    }
-    if !autostart_enabled() {
-        return Err("Windows 未确认开机启动，请检查系统的启动应用设置".into());
     }
     Ok(())
 }
@@ -656,6 +645,71 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_registry_tracks_windows_and_replaces_missing_target() {
+        use windows::Win32::System::Registry::{
+            RegDeleteTreeW, KEY_ALL_ACCESS, REG_BINARY, REG_OPTION_VOLATILE,
+        };
+
+        let name = wide(&format!("Software\\DaozaiAutostartTests-{}", std::process::id()));
+        let name = PCWSTR(name.as_ptr());
+        let create = |parent, path| {
+            let mut key = HKEY::default();
+            unsafe {
+                RegCreateKeyExW(parent, path, 0, PCWSTR::null(), REG_OPTION_VOLATILE,
+                    KEY_ALL_ACCESS, None, &mut key, None).ok().unwrap();
+            }
+            key
+        };
+        let user = create(HKEY_CURRENT_USER, name);
+        let run = create(user, RUN_KEY);
+        let approval = create(user, STARTUP_APPROVED_RUN);
+        let result = std::panic::catch_unwind(|| {
+            assert_eq!(autostart_status_for(user), AutostartState::Off);
+            set_autostart_for(user, true).unwrap();
+            assert_eq!(autostart_status_for(user), AutostartState::On);
+
+            let exe = std::env::current_exe().unwrap();
+            let old_command = wide(&format!("\"{}\"", exe.join("moved.exe").display()));
+            let old_bytes = unsafe {
+                std::slice::from_raw_parts(old_command.as_ptr().cast(), old_command.len() * 2)
+            };
+            unsafe { RegSetValueExW(run, RUN_VALUE, 0, REG_SZ, Some(old_bytes)).ok().unwrap() };
+            assert_eq!(autostart_status_for(user), AutostartState::Off);
+            set_autostart_for(user, true).unwrap();
+            assert_eq!(registered_autostart_path(user).unwrap(), exe);
+
+            let set_approval = |state| {
+                let mut data = [0u8; 12];
+                data[0] = state;
+                unsafe { RegSetValueExW(approval, RUN_VALUE, 0, REG_BINARY, Some(&data)).ok().unwrap() };
+            };
+            for disabled in [3, 7] {
+                set_approval(disabled);
+                assert_eq!(autostart_status_for(user), AutostartState::DisabledByWindows);
+                set_autostart_for(user, true).unwrap();
+                assert_eq!(autostart_status_for(user), AutostartState::DisabledByWindows);
+                set_autostart_for(user, false).unwrap();
+                assert_eq!(autostart_status_for(user), AutostartState::Off);
+                set_autostart_for(user, true).unwrap();
+                assert_eq!(autostart_status_for(user), AutostartState::DisabledByWindows);
+            }
+            set_approval(2);
+            assert_eq!(autostart_status_for(user), AutostartState::On);
+            set_autostart_for(user, false).unwrap();
+            assert_eq!(autostart_status_for(user), AutostartState::Off);
+        });
+        unsafe {
+            let _ = RegCloseKey(run);
+            let _ = RegCloseKey(approval);
+            let _ = RegCloseKey(user);
+            RegDeleteTreeW(HKEY_CURRENT_USER, name).ok().unwrap();
+        }
+        if let Err(error) = result {
+            std::panic::resume_unwind(error);
+        }
+    }
 
     #[test]
     fn repeated_launch_requests_settings_or_calendar() {
@@ -669,12 +723,12 @@ mod tests {
 
     #[test]
     fn menu_order_checks_and_separator() {
-        for (state, want) in [
-            (State { pet: false, minimal: false, autostart: false }, [false, false, false]),
-            (State { pet: true, minimal: false, autostart: true }, [true, true, false]),
-            (State { pet: false, minimal: true, autostart: false }, [false, false, true]),
+        for (state, autostart, want) in [
+            (State { pet: false, minimal: false }, AutostartState::Off, [false, false, false]),
+            (State { pet: true, minimal: false }, AutostartState::On, [true, true, false]),
+            (State { pet: false, minimal: true }, AutostartState::Off, [false, false, true]),
         ] {
-            let menu = popup_menu(state).expect("创建菜单");
+            let menu = popup_menu(state, autostart).expect("创建菜单");
             let items = menu_items(menu);
             assert_eq!(items.len(), 7, "6 项 + 1 分隔线");
             assert!(items[3].2, "第 4 项是分隔线");
@@ -685,11 +739,19 @@ mod tests {
                 let _ = DestroyMenu(menu);
             }
         }
+        let menu = popup_menu(State::default(), AutostartState::DisabledByWindows).unwrap();
+        let items = menu_items(menu);
+        assert_eq!(items[0], ("开机启动（Windows 已禁用）".into(), false, false));
+        unsafe { let _ = DestroyMenu(menu); }
     }
 
     #[test]
-    fn labels_are_fixed_chinese() {
-        assert_eq!(labels(), ["开机启动", "吉祥物", "极简刘海", "关于 Windows Island", "退出", "设置…"]);
+    fn labels_follow_the_interface_language() {
+        assert_eq!(labels(), ["开机启动", "吉祥物", "极简刘海", "关于岛仔", "退出", "设置…"]);
+        crate::locale::set(crate::locale::Language::English);
+        let english = labels();
+        crate::locale::set(crate::locale::Language::Chinese);
+        assert_eq!(english, ["Launch at startup", "Mascot", "Minimal notch", "About Daozai", "Quit", "Settings…"]);
     }
 
     #[test]

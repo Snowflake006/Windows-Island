@@ -7,7 +7,7 @@ on:
       tag:
         description: 'Release tag'
         required: true
-        default: v2.0.3
+        default: v2.0.4
 permissions:
   contents: write
 jobs:
@@ -22,6 +22,10 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
       - name: Verify version tag
         shell: pwsh
         run: |
@@ -32,10 +36,17 @@ jobs:
         run: |
           ./src/companion/Test-VpnStatus.ps1
           ./src/companion/Test-VpnTransport.ps1
-      - run: cargo build --locked --release --bin daozai
+      - name: Build Windows Island and the Codex adapter
+        shell: pwsh
+        run: |
+          $halo = ./vendor/halo-battery/build.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'halo-battery')
+          if ($LASTEXITCODE -ne 0 -or !$halo) { throw 'HaloBattery build failed' }
+          $env:DAOZAI_BUNDLED_HALO = $halo.FullName
+          cargo build --locked --release --features sdk-js,sdk-material --bin daozai --bin daozai-codex-adapter
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Island build failed' }
       - name: Package verified portable update
         shell: pwsh
-        run: ./scripts/package-island.ps1 -Executable ./target/release/daozai.exe
+        run: ./scripts/package-island.ps1 -Executable ./target/release/daozai.exe -CodexAdapter ./target/release/daozai-codex-adapter.exe
       - name: Package Windows setup
         shell: pwsh
         run: |

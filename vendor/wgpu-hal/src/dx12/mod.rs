@@ -44,6 +44,8 @@ mod suballocation;
 mod types;
 mod view;
 
+pub use device::upload_buffer_stats;
+
 use std::{ffi, fmt, mem, num::NonZeroU32, ops::Deref, sync::Arc};
 
 use arrayvec::ArrayVec;
@@ -598,12 +600,33 @@ pub struct Device {
     render_doc: auxil::renderdoc::RenderDoc,
     null_rtv_handle: descriptor::Handle,
     mem_allocator: Mutex<suballocation::GpuAllocatorWrapper>,
+    upload_buffers: Mutex<ArrayVec<Buffer, 8>>,
+    reuse_upload_buffers: bool,
     dxc_container: Option<Arc<shader_compilation::DxcContainer>>,
     counters: Arc<wgt::HalCounters>,
 }
 
+impl Device {
+    /// 岛仔定制：给 DirectComposition 创建设备用。上游没有公开 ID3D12Device，
+    /// 这里只加一个只读访问器，不改变 wgpu 行为。
+    pub fn raw_d3d12_device(&self) -> &Direct3D12::ID3D12Device {
+        &self.raw
+    }
+}
+
+impl Adapter {
+    /// 岛仔定制：DirectComposition 需要 IDXGIDevice；AMD 的 ID3D12Device 不能 QI，
+    /// 所以用同一个 DXGI adapter 建 D3D11 设备再拿 IDXGIDevice。
+    pub fn raw_dxgi_adapter(&self) -> &Dxgi::IDXGIAdapter {
+        &self.raw
+    }
+}
+
 impl Drop for Device {
     fn drop(&mut self) {
+        for buffer in mem::take(self.upload_buffers.get_mut()) {
+            self.release_buffer(buffer);
+        }
         self.rtv_pool.lock().free_handle(self.null_rtv_handle);
         if self
             .private_caps
@@ -760,6 +783,7 @@ pub struct Buffer {
     resource: Direct3D12::ID3D12Resource,
     size: wgt::BufferAddress,
     allocation: Option<suballocation::AllocationWrapper>,
+    upload_capacity: u64,
 }
 
 unsafe impl Send for Buffer {}
@@ -1133,7 +1157,12 @@ impl crate::Surface for Surface {
                     BufferUsage: Dxgi::DXGI_USAGE_RENDER_TARGET_OUTPUT,
                     BufferCount: swap_chain_buffer,
                     Scaling: Dxgi::DXGI_SCALING_STRETCH,
-                    SwapEffect: Dxgi::DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                    SwapEffect: if matches!(self.target, SurfaceTarget::Visual(_)) {
+                        // DirectComposition 的交换链要求 FLIP_SEQUENTIAL。
+                        Dxgi::DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL
+                    } else {
+                        Dxgi::DXGI_SWAP_EFFECT_FLIP_DISCARD
+                    },
                     Flags: flags.0 as u32,
                 };
                 let swap_chain1 = match self.target {

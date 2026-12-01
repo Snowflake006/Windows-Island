@@ -1,4 +1,4 @@
-param([string]$Executable,[string]$OutputDirectory)
+param([string]$Executable,[string]$OutputDirectory,[string]$CodexAdapter)
 $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 if(-not $Executable){$Executable=Join-Path $project 'target\release\daozai.exe'}
@@ -12,6 +12,11 @@ $package=[IO.Path]::GetFullPath((Join-Path $output $name))
 if(-not $package.StartsWith($output.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw '打包路径无效'}
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $package 'Windows Island.exe') -Force
+if ($CodexAdapter) {
+    $adapter = Get-Item -LiteralPath $CodexAdapter
+    if ($adapter.VersionInfo.FileVersion -notin @($version,"$version.0")) { throw 'Codex 适配器版本与发布版本不一致' }
+    Copy-Item -LiteralPath $adapter.FullName -Destination (Join-Path $package 'daozai-codex-adapter.exe') -Force
+}
 foreach($file in @('LICENSE','THIRD_PARTY_NOTICES.txt')){Copy-Item -LiteralPath (Join-Path $project $file) -Destination $package -Force}
 Copy-Item -LiteralPath (Join-Path $project 'docs\FEATURES.md') -Destination (Join-Path $package '功能说明.md') -Force
 Copy-Item -LiteralPath (Join-Path $project 'docs\ACCOUNT.md') -Destination (Join-Path $package '账户使用说明.md') -Force

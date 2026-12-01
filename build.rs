@@ -33,8 +33,17 @@ fn main() {
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/daozai.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=DAOZAI_BUNDLED_HALO");
+    println!("cargo:rustc-check-cfg=cfg(daozai_bundled_halo)");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
+    }
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if let Some(path) = env::var_os("DAOZAI_BUNDLED_HALO") {
+        let path = PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        fs::copy(path, out_dir.join("daozai-halo.exe")).expect("无法内置电量组件");
+        println!("cargo:rustc-cfg=daozai_bundled_halo");
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref()==Ok("gnu") {
         let out=PathBuf::from(env::var("OUT_DIR").unwrap()).join("daozai-icon.o");

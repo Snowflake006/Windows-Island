@@ -93,28 +93,6 @@ pub fn enumerate_adapters(factory: DxgiFactory) -> Vec<DxgiAdapter> {
     adapters
 }
 
-/// Windows Island avoids probing the high-performance GPU on hybrid systems.
-/// DXGI adapter descriptions can be read without creating a D3D12 device.
-pub fn hybrid_power_saving_adapters(factory: &DxgiFactory) -> Option<Vec<DxgiAdapter>> {
-    let DxgiFactory::Factory6(factory) = factory else { return None };
-    let describe = |preference| unsafe {
-        let adapter: Dxgi::IDXGIAdapter1 = factory.EnumAdapterByGpuPreference(0, preference).ok()?;
-        let desc = adapter.GetDesc1().ok()?;
-        (desc.Flags & Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0).then_some((adapter, desc.AdapterLuid))
-    };
-    let (low, low_id) = describe(Dxgi::DXGI_GPU_PREFERENCE_MINIMUM_POWER)?;
-    let (_, high_id) = describe(Dxgi::DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE)?;
-    if (low_id.LowPart, low_id.HighPart) == (high_id.LowPart, high_id.HighPart) {
-        return None;
-    }
-
-    // WARP is the software fallback if the low-power adapter cannot run D3D12.
-    let warp = unsafe { factory.EnumWarpAdapter::<Dxgi::IDXGIAdapter1>() }.ok();
-    Some(std::iter::once(low).chain(warp).filter(|adapter| should_keep_adapter(adapter))
-        .filter_map(|adapter| adapter.cast::<Dxgi::IDXGIAdapter3>().ok().map(DxgiAdapter::Adapter3))
-        .collect())
-}
-
 #[derive(Clone, Debug)]
 pub enum DxgiFactory {
     /// Provided by DXGI 1.4

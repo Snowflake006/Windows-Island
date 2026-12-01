@@ -384,7 +384,11 @@ impl App {
             b.text(x+41.0,45.0,label,10.5,W::Semibold,if on{theme::WHITE}else{theme::GRAY},H::Center);
             if r.clicked(){self.companion.panel=label=="运行状态";self.companion.selected=None;}
         }
-        if !self.companion.panel {self.page_quota(&c.shifted(0.0,27.0+self.vpn_status_space()));return;}
+        if !self.companion.panel {
+            let quota = c.shifted(0.0,27.0+self.vpn_status_space());
+            self.page_quota(&quota,c);
+            return;
+        }
         if let Some(name)=self.companion.selected.clone(){
             if c.hit(44.0,60.0,50.0,20.0,"agent-back").on_hover_text("返回列表").clicked(){self.companion.selected=None;return;}
             c.text(44.0,75.0,"‹ 返回",10.5,W::Regular,theme::GRAY,H::Left);

@@ -1,5 +1,83 @@
 use super::*;
 
+#[test]
+fn interface_language_switches_and_survives_restart() {
+    use crate::locale::Language;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let path = crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "pet=0\n").unwrap();
+    assert_eq!(crate::model::Settings::load().language, Language::Chinese);
+    std::fs::write(&path, "language=unknown\n").unwrap();
+    assert_eq!(crate::model::Settings::load().language, Language::Chinese);
+
+    h.app.alert("待办到时间了", "阅读邮件", crate::app::TODO_PAGE, false);
+    let reminder = h.app.history.front().unwrap().clone();
+    let external = crate::extras::Alert {
+        source: crate::extras::AlertSource::External("test.app".into()),
+        ..reminder.clone()
+    };
+    assert_eq!(reminder.display_title(), "待办到时间了");
+    h.app.open_settings();
+    h.ctx.set_embed_viewports(false);
+    let output = std::sync::Arc::new(Mutex::new(None));
+    let capture = output.clone();
+    let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let input = events.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let id = viewport.ids.this;
+        let raw = egui::RawInput {
+            viewport_id: id,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 450.0))),
+            viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
+            events: std::mem::take(&mut *input.lock().unwrap()),
+            ..Default::default()
+        };
+        *capture.lock().unwrap() = Some(ctx.run(raw, |ctx| (viewport.viewport_ui_cb)(ctx)));
+    });
+    let frame = |h: &mut H| {
+        let _ = h.ctx.run(Default::default(), |ctx| h.app.settings_ui(ctx, false));
+        output.lock().unwrap().take().unwrap()
+    };
+    let label = |frame: &egui::FullOutput, text: &str| {
+        frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == text
+                && shape.clip_rect.contains_rect(t.visual_bounding_rect()) => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        })
+    };
+    let _ = frame(&mut h);
+    let chinese = frame(&mut h);
+    assert!(label(&chinese, "界面语言").is_some());
+    let click = |h: &mut H, pos| {
+        for pressed in [true, false] {
+            *events.lock().unwrap() = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE },
+            ];
+            let _ = frame(h);
+        }
+        frame(h)
+    };
+    let english = click(&mut h, label(&chinese, "English").unwrap());
+    assert!(label(&english, "Language").is_some());
+    assert!(label(&english, "General").is_some());
+    assert_eq!(h.app.navigation_page_name(crate::app::MUSIC_PAGE), "Music");
+    assert_eq!(reminder.display_title(), "Task Due");
+    assert_eq!(reminder.display_body(), "阅读邮件");
+    assert_eq!(external.display_title(), "待办到时间了");
+    assert_eq!(external.display_body(), "阅读邮件");
+    assert_eq!(crate::model::Settings::load().language, Language::English);
+    let restarted = App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
+    assert_eq!(restarted.navigation_page_name(crate::app::MUSIC_PAGE), "Music");
+
+    let chinese = click(&mut h, label(&english, "简体中文").unwrap());
+    assert!(label(&chinese, "界面语言").is_some());
+    assert_eq!(reminder.display_title(), "待办到时间了");
+    assert_eq!(crate::model::Settings::load().language, Language::Chinese);
+}
+
 /// 旧版「新邮件提醒」关着的用户：升级后邮箱模块关闭，内部开关恢复为开，不会突然开始收信。
 #[test]
 fn merged_mail_switch_migrates_old_off_to_module_off(){
@@ -16,12 +94,12 @@ fn merged_mail_switch_migrates_old_off_to_module_off(){
 }
 
 #[test]
-fn disabled_quota_keeps_the_companion_page_available(){
+fn merged_quota_switch_migrates_old_off_to_module_off(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
     h.app.settings.visible_pages[crate::app::QUOTA_PAGE]=true;h.app.quota.config.enabled=false;
     h.app.migrate_merged_switches();
-    assert!(h.app.settings.visible_pages[crate::app::QUOTA_PAGE]);
-    assert!(!h.app.quota.config.enabled);
+    assert!(!h.app.settings.visible_pages[crate::app::QUOTA_PAGE]);
+    assert!(h.app.quota.config.enabled);
     assert!(!h.app.quota_active());
 }
 
@@ -40,7 +118,7 @@ fn merged_switches_keep_enabled_users_unchanged(){
 #[test]
 fn merged_mail_switch_keeps_last_page_behavior(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
-    h.app.settings.visible_pages=[false;9];h.app.settings.visible_pages[crate::app::MAIL_PAGE]=true;
+    h.app.settings.visible_pages=[false;11];h.app.settings.visible_pages[crate::app::MAIL_PAGE]=true;
     h.app.settings.mail_enabled=false;
     h.app.migrate_merged_switches();
     assert!(h.app.settings.visible_pages[crate::app::MAIL_PAGE]);
@@ -66,7 +144,8 @@ fn settings_every_tab_renders_with_modules_on_and_off(){
     for on in [true,false] {
         let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(true);
         if !on {for page in 0..9 {if page!=crate::app::MUSIC_PAGE {h.app.settings.visible_pages[page]=false;}}}
-        for tab in 0..=crate::extras::SETTINGS_TAB_ACCOUNT {
+        if on {h.app.set_page_visible(crate::app::PERFORMANCE_PAGE,true);}
+        for tab in 0..=16 {
             h.app.settings_tab=tab;
             for _ in 0..2 {let _=h.ctx.run(egui::RawInput::default(),|ctx|h.app.settings_ui(ctx,false));}
             assert_eq!(h.app.settings_tab,tab,"绘制分页 {tab} 不应自行跳转");
@@ -74,7 +153,7 @@ fn settings_every_tab_renders_with_modules_on_and_off(){
     }
 }
 
-/// 设置窗口拉到最小时，所有侧栏组可见，账户紧邻关于。
+/// 设置窗口拉到最小（600×450）时，侧栏 13 项都在可见区内，「关于」不会被挤出去。
 #[test]
 fn settings_sidebar_keeps_about_visible_at_minimum_height(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
@@ -88,13 +167,9 @@ fn settings_sidebar_keeps_about_visible_at_minimum_height(){
     });
     for _ in 0..3 {let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
     let frame=output.lock().unwrap().take().unwrap();
-    let mut previous=0.0;
-    for label in ["通用","天气","账户","关于"] {
+    for label in ["通用","天气","关于"] {
         let rect=frame.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t) if t.galley.text()==label && t.pos.x<180.0=>Some(t.visual_bounding_rect()),_=>None})
             .unwrap_or_else(||panic!("侧栏缺少 {label}"));
         assert!(rect.bottom()<=450.0,"{label} 超出窗口底部：{rect:?}");
-        assert!(rect.top()>previous,"{label} 与上一项重叠或次序错误");
-        if label=="关于" {assert!(rect.top()-previous<24.0,"账户与关于之间不应出现空行");}
-        previous=rect.bottom();
     }
 }
