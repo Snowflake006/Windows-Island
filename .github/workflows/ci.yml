@@ -10,7 +10,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked --all-targets --features record,sdk-js,sdk-material
-      - run: cargo test --locked --all-targets --features record,sdk-js,sdk-material -- --test-threads=1
+      - name: Run Windows tests
+        shell: pwsh
+        run: |
+          # Use a full local path for fixtures that exercise exact file grants.
+          $fixtureRoot = Join-Path $env:GITHUB_WORKSPACE 'target/ci-fixtures'
+          $fixturePath = (New-Item -ItemType Directory -Path $fixtureRoot -Force).FullName
+          $env:TEMP = $fixturePath
+          $env:TMP = $fixturePath
+          cargo test --locked --all-targets --features record,sdk-js,sdk-material -- --test-threads=1
       - run: node --test tests/codex-tasks.test.mjs tests/deepseek-harness.test.mjs
       - uses: actions/setup-python@v5
         with:
