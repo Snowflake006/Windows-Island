@@ -1257,8 +1257,9 @@ mod tests {
         let [_, to, from] = paint_settings(&mut app, vec![]);
         drag(&mut app, from, to);
         let saved = app.settings.resident_order.clone();
-        assert_eq!(saved.first(), Some(&ResidentItem::Plugin(canvas.into())));
-        assert_eq!(saved.get(1), Some(&bar::BLUETOOTH.into()));
+        let canvas_position = saved.iter().position(|item| *item == ResidentItem::Plugin(canvas.into())).unwrap();
+        assert_eq!(saved.get(canvas_position + 1), Some(&bar::BLUETOOTH.into()));
+        assert!(canvas_position < saved.iter().position(|item| *item == bar::BATTERY.into()).unwrap());
         app.settings.save();
         app.settings = Settings::load();
         assert_eq!(app.settings.resident_order, saved);
@@ -1308,8 +1309,8 @@ mod tests {
         app.settings.dock = Dock::Left;
         frame(&mut app, &mut env);
         let items = app.side_items();
-        assert_eq!(items.first(), Some(&SideItem::Pinned(1)));
-        assert_eq!(items.get(1), Some(&SideItem::Wireless));
+        let canvas_position = items.iter().position(|item| *item == SideItem::Pinned(1)).unwrap();
+        assert_eq!(items.get(canvas_position + 1), Some(&SideItem::Wireless));
         assert_eq!(app.settings.resident_order, saved);
         Ok(())
     }

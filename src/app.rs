@@ -127,8 +127,8 @@ impl egui::cache::ComputerMut<([u32;6],Color32,Color32),std::sync::Arc<egui::Mes
         std::sync::Arc::new(mesh)
     }
 }
-pub(crate) const PAGE_NAMES: [&str; 11] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "智能体", "日程", "天气", "系统性能", "无线设备"];
-const PAGE_NAMES_ENGLISH: [&str; PAGE_NAMES.len()] = ["Music", "Focus", "Health", "Shelf", "Tasks", "Mail", "Agents", "Calendar", "Weather", "Performance", "Wireless"];
+pub(crate) const PAGE_NAMES: [&str; 11] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "AI 额度", "日程", "天气", "系统性能", "无线设备"];
+const PAGE_NAMES_ENGLISH: [&str; PAGE_NAMES.len()] = ["Music", "Focus", "Health", "Shelf", "Tasks", "Mail", "AI Usage", "Calendar", "Weather", "Performance", "Wireless"];
 pub(crate) const PAGE_SHORTCUT_KEYS: [&str; PAGE_NAMES.len()] = [
     "music", "focus", "health", "shelf", "tasks", "mail", "quota", "calendar", "weather",
     "performance", "wireless",
@@ -2651,8 +2651,8 @@ impl App {
             }).collect();
             if order.is_empty() {
                 let mut defaults = bar::DEFAULT_ORDER;
-                if !self.settings.show_battery {
-                    defaults.swap(2, 6);
+                if !self.settings.show_battery || env.battery.is_none() {
+                    defaults[2..=6].rotate_right(1);
                 }
                 layout.reorder(&defaults);
             } else {
@@ -4228,13 +4228,13 @@ impl App {
                     let ctx=base.ui.ctx();
                     let grip_in=ctx.animate_value_with_time(response.id.with("grip"),smoothstep(0.30,0.65,dwell),0.12);
                     let fill_in=ctx.animate_value_with_time(response.id.with("grip-fill"),smoothstep(0.50,1.00,dwell),0.12);
-                    let (grip_in,fill_in)=(grip_in.max(press),fill_in.max(press));
+                    let (grip_in,fill_in)=(grip_in.max(press).max(0.40),fill_in.max(press));
                     if grip_in>0.003 {
                         let pad=6.0;
                         let (x,w)=(left-pad,right-left+pad*2.0);
                         if fill_in>0.003 {base.fill(x,5.0,w,26.0,13.0,Color32::from_white_alpha((fill_in*7.0+press*12.0) as u8));}
                         let grip=lerp(14.0,22.0,press)*lerp(0.5,1.0,grip_in);
-                        base.fill(x+w/2.0-grip/2.0,7.5,grip,2.6,1.3,Color32::from_white_alpha((grip_in*60.0+press*60.0) as u8));
+                        base.fill(local_cx-grip/2.0,7.5,grip,2.6,2.6,Color32::from_white_alpha((grip_in*60.0+press*60.0) as u8));
                     }
                     // 开始移动立即拿起；原地按住片刻也会拿起，先给反馈再移动。
                     let held=response.is_pointer_button_down_on() && base.ui.input(|i|i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|at|i.time-at>=LIFT_HOLD));

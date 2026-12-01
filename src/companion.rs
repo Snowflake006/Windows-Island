@@ -386,7 +386,7 @@ impl App {
         }
         if !self.companion.panel {
             let quota = c.shifted(0.0,27.0+self.vpn_status_space());
-            self.page_quota(&quota,c);
+            self.page_quota(&quota,&quota);
             return;
         }
         if let Some(name)=self.companion.selected.clone(){

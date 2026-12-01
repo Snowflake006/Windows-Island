@@ -565,7 +565,7 @@ impl App {
         if let Some(id)=chosen{
             #[cfg(feature = "sdk-js")]
             {self.quota.selected_plugin=None;}
-            self.quota.config.selected=id;self.quota.config.save();self.show_page(6);
+            self.quota.config.selected=id;self.quota.config.save();self.companion.panel=false;self.show_page(6);
         }
     }
     pub(crate) fn page_quota(&mut self,c:&Card,header:&Card){
@@ -1230,7 +1230,7 @@ impl App {
         use serde_json::json;
         self.quota=State::default();let reset=chrono::Utc::now().timestamp()+8200;
         for(i,(provider,alias))in [(Provider::Codex,"个人"),(Provider::Codex,"工作"),(Provider::Claude,"Claude")].into_iter().enumerate(){let id=format!("demo-{i}");self.quota.config.accounts.push(Account{id:id.clone(),provider,alias:alias.into(),source:format!("demo-{i}.json").into(),slot:None,enabled:true,pinned:mode=="multi" || i==0});let payload=if provider==Provider::Codex{json!({"plan_type":if i==0{"pro"}else{"plus"},"rate_limit":{"primary_window":if mode=="single" && i==0{serde_json::Value::Null}else{json!({"used_percent":28+i*15,"limit_window_seconds":18000,"reset_at":reset})},"secondary_window":{"used_percent":56,"limit_window_seconds":604800,"reset_at":reset+200000}}})}else{json!({"five_hour":{"utilization":45,"resets_at":"2030-01-01T12:00:00Z"},"seven_day":{"utilization":27}})};self.quota.rows.insert(id,quota::parse(provider,&payload));}
-        self.quota.config.selected="demo-0".into();self.show_page(6);if self.settings_open{self.settings_tab=11;}
+        self.quota.config.selected="demo-0".into();self.companion.panel=false;self.show_page(6);if self.settings_open{self.settings_tab=11;}
     }
 }
 
@@ -1549,7 +1549,7 @@ impl App {
         if bar_tooltip(hit,format!("{} · {}\n{}",a.provider.display_name(),a.alias,summary)).clicked(){
             #[cfg(feature = "sdk-js")]
             {self.quota.selected_plugin=None;}
-            self.quota.config.selected=a.id.clone();self.quota.config.save();self.show_page(6);
+            self.quota.config.selected=a.id.clone();self.quota.config.save();self.companion.panel=false;self.show_page(6);
         }
     }
 }

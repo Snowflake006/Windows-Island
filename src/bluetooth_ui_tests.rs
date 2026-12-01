@@ -405,11 +405,13 @@ fn wireless_device_opens_and_returns_inside_island(){
 fn ring_only_resident_shows_numbers_for_low_or_charging(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.bt=fixture();h.app.settings.bluetooth_notifications=false;
     h.app.settings.bluetooth_resident_custom=true;h.app.settings.bluetooth_pinned=vec!["device-0".into(),"device-1".into()];
+    h.app.settings.bluetooth_battery_notifications=false;
     h.app.settings.bluetooth_resident_style=1;set_level(&mut h.bt[1],15);
     h.frame(vec![]);
     let t=texts(&h);assert!(t.iter().any(|s|s=="15%"),"偏低的设备显示数字");assert!(!t.iter().any(|s|s=="82%"),"电量充足的只显示环");
     let narrow=h.app.wireless_bar_width();
-    h.app.settings.bluetooth_resident_style=0;h.frame(vec![]);
+    h.app.settings.bluetooth_resident_style=0;
+    for _ in 0..20 {h.frame(vec![]);}
     assert!(texts(&h).iter().any(|s|s=="82%"));assert!(h.app.wireless_bar_width()>narrow);
 }
 

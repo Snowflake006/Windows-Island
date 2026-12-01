@@ -325,7 +325,7 @@ fn plugin_page_order_drag_persists_across_restart_and_visibility() {
     h.app.settings_tab = crate::extras::SETTINGS_TAB_PAGES;
     h.app.open_settings();
 
-    let size = egui::vec2(690.0, 1500.0);
+    let size = egui::vec2(690.0, 1900.0);
     for _ in 0..2 {
         render_settings(&mut h, size, vec![]);
     }
@@ -368,7 +368,13 @@ fn plugin_page_order_drag_persists_across_restart_and_visibility() {
     assert!(focus.y < plugin.y, "新插件默认排在内置页之后");
     assert!(sidebar_y(&original, "无线设备").unwrap() < sidebar_y(&original, name).unwrap(),
         "新插件的设置入口默认排在内置功能之后");
-    let from = egui::pos2(music.x - 18.0, plugin.y + 6.0);
+    let from = original.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::Shape::Circle(dot) if (dot.radius - 1.4).abs() < 0.01
+            && (dot.center.x - (music.x - 18.0)).abs() < 8.0
+            && shape.clip_rect.contains(dot.center) => Some(dot.center),
+        _ => None,
+    }).min_by(|a, b| (a.y - plugin.y).abs().total_cmp(&(b.y - plugin.y).abs()))
+        .expect("插件页的拖动手柄");
     render_settings(&mut h, size, vec![egui::Event::PointerMoved(from), button(from, true)]);
     render_settings(&mut h, size, vec![egui::Event::PointerMoved(from - egui::vec2(0.0, 10.0))]);
     render_settings(&mut h, size, vec![egui::Event::PointerMoved(focus)]);

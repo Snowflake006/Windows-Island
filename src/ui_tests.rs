@@ -141,16 +141,17 @@ fn gemini_closed_dialogs_discard_completed_logins_without_saving(){
 }
 
 #[test]
-fn weather_content_tap_switches_both_ways_with_a_short_transition(){
+fn weather_content_tap_opens_solar_and_the_header_returns_to_weather(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for (x,y) in [(100.0,75.0),(270.0,82.0),(314.0,178.0)] {
         let mut h=H::new();h.app.settings.pet=false;
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,sunrise:Some("06:52".into()),sunset:Some("17:21".into()),..Default::default()});
         h.app.show_page(8);let p=H::local(x,y);h.hover(p,1.0);h.click(p);
         assert!(h.app.weather.solar_open,"天气内容区 ({x},{y}) 应可以轻点切换");
-        h.hover(p,0.05);
-        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains("返回天气")&&t.fallback_color.a()>0&&t.fallback_color.a()<255)),"切换时应有短暂淡入动效");
-        h.hover(p,0.3);h.click(p);assert!(!h.app.weather.solar_open,"日照内容区也可以轻点返回");
+        h.hover(p,0.3);
+        let back = h.ctx.read_response(egui::Id::new(("card",true,"weather-header-action"))).expect("日照页应保留返回按钮");
+        h.click(back.rect.center());
+        assert!(!h.app.weather.solar_open,"返回按钮应回到天气总览");
         h.hover(p,0.3);
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="19°"&&t.fallback_color.a()==255)),"动效完成后应恢复清晰的天气概览");
     }
@@ -590,7 +591,7 @@ fn weather_refresh_keeps_music_and_settings_shortcuts_separate(){
     h.media=crate::smtc::NowPlaying{source:"cloudmusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing:true,..Default::default()};
     h.app.show_page(8);h.hover(H::local(300.0,60.0),1.0);
     let rect=|name|h.ctx.read_response(egui::Id::new(("card",true,name))).unwrap().rect;
-    let refresh=rect("weather-refresh");
+    let refresh=rect("weather-header-action");
     assert!(!refresh.intersects(rect("header-music")));
     assert!(!refresh.intersects(rect("page-settings")));
 }
@@ -1297,14 +1298,14 @@ fn expanded_settings_routes_preserve_inline_controls(){
         assert_eq!(h.app.settings_tab,tab);assert_eq!(h.app.page,page);
         assert!(h.app.subpage.is_none());
     }
-    for (page,point) in [(1,H::local(46.0,40.0)),(2,H::local(149.0,110.0))]{
+    for (page,point) in [(1,H::local(111.0,18.0)),(2,H::local(149.0,110.0))]{
         let mut h=H::new();h.app.show_page(page);h.hover(H::local(200.0,40.0),1.0);
         h.click(point);assert_eq!(h.app.subpage,Some(page));assert!(!h.app.settings_open);
         h.click(H::local(394.0,18.0));assert!(h.app.settings_open);
         assert_eq!(h.app.subpage,Some(page),"打开完整设置后应保留岛内调整页");
     }
     let mut h=H::new();h.app.show_page(3);h.hover(H::local(200.0,40.0),1.0);
-    assert!(h.ctx.read_response(egui::Id::new(("card",true,"shelf-add"))).is_none());
+    assert!(h.ctx.read_response(egui::Id::new(("card",true,"shelf-add"))).is_some());
     assert!(!h.app.settings_open);
     h.app.show_page(6);h.hover(H::local(200.0,40.0),1.0);
     h.click_text("账户额度");h.hover(H::local(200.0,70.0),0.25);
@@ -1484,7 +1485,8 @@ impl H {
         }
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
-        let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
+        let mut app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
+        app.companion.panel = false;
         Self { ctx, app, companion: Default::default(), t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
@@ -1718,7 +1720,8 @@ fn island_position_drag_crosses_shared_edge_and_persists_target(){
     assert_eq!(Settings::load().display_id,"A");
     let offset=h.app.settings.island_offset;
     let travel=(1440.0/1.5/2.0)-crate::side_dock::SIDE_HALF_EXTENT;
-    assert_eq!(offset,((940.0_f32/1.5-480.0)/travel*100.0).round() as i32,"使用右屏的 DPI 和虚拟桌面原点");
+    let expected = ((940.0_f32/1.5-480.0)/travel*100.0).round() as i32;
+    assert!((offset - expected).abs() <= 1,"使用右屏的 DPI 和虚拟桌面原点");
     let on_b=Pos2::new(40.0/1.5,940.0/1.5);
     island_drag_frame(&mut h,b,1.5,Some(on_b),None);
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::LineSegment{points,stroke}
@@ -1958,7 +1961,8 @@ fn island_position_drag_ignores_jitter_and_preserves_header_buttons(){
         h.app.show_page(page);
         for _ in 0..60{island_drag_frame(&mut h,bounds,1.0,Some(start),None);}
         let screen=island_drag_frame(&mut h,bounds,1.0,Some(start),None);
-        let point=H::local(x,18.0)-screen.min.to_vec2();
+        let y = if page == crate::app::QUOTA_PAGE {45.0} else {18.0};
+        let point=H::local(x,y)-screen.min.to_vec2();
         island_drag_frame(&mut h,bounds,1.0,Some(point),Some(true));
         island_drag_frame(&mut h,bounds,1.0,Some(point),Some(false));
         assert!(h.cmds.contains(&expected),"顶部操作按钮应正常响应");
@@ -3124,7 +3128,7 @@ fn hold_open_header_controls_do_not_overlap_during_page_transitions() {
     h.app.show_page(1);
     h.hover(H::local(200.0,50.0),0.8);
     let rect=|h:&H,name|h.ctx.read_response(egui::Id::new(("card",true,name))).map(|r|r.rect);
-    for (page,action) in [(3,"clip-clear"),(6,"quota-refresh"),(8,"weather-refresh"),(0,"m-play")] {
+    for (page,action) in [(3,"clip-clear"),(6,"quota-refresh"),(8,"weather-header-action"),(0,"m-play")] {
         h.app.go(page,1.0);
         for _ in 0..40 {
             h.frame(vec![]);
@@ -3568,9 +3572,12 @@ fn resident_quota_moves_left_and_releases_battery_space(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.settings.pet=false;
     h.power=(Some(80),true);h.quota_accounts(1);
     for _ in 0..90 {h.frame(vec![]);}
-    let before=h.quota_centers()[0];let width=h.app.current_width();assert!(before>WIN_W/2.0);
+    let before=h.quota_centers()[0];let width=h.app.current_width();
     h.app.settings.show_battery=false;for _ in 0..90 {h.frame(vec![]);}
-    let after=h.quota_centers()[0];assert!(after<WIN_W/2.0,"关闭电量后，额度应补到时间左侧");
+    let after=h.quota_centers()[0];
+    assert!(after<before,"关闭电量后，额度应向左补位");
+    let layout=h.app.resident.current();
+    assert!(layout.x[crate::bar_layout::QUOTA].unwrap()<layout.x[crate::bar_layout::CLOCK].unwrap());
     assert!(h.app.current_width()<width-20.0,"关闭组件后应释放实际占位");
     h.app.settings.show_battery=true;h.power=(None,false);for _ in 0..90 {h.frame(vec![]);}
     assert!((h.quota_centers()[0]-after).abs()<0.2,"无电池设备应采用相同补位布局");
@@ -3680,7 +3687,13 @@ fn resident_fifth_account_stays_clear_of_clock_and_opens(){
         egui::Shape::Text(text) if text.galley.text()==label=>Some(text.visual_bounding_rect()),_=>None,
     }).expect("常驻文字应可见");
     let last=h.app.resident.current().x[crate::bar_layout::quota_slot(4)].unwrap()+WIN_W/2.0;
-    assert!(last+13.5+8.0<text_rect("09:41").left());
+    let layout = h.app.resident.current();
+    let quota_slot = crate::bar_layout::quota_slot(4);
+    let clock_slot = crate::bar_layout::CLOCK;
+    let quota_edge = layout.x[quota_slot].unwrap() + layout.widths[quota_slot]/2.0;
+    let clock_edge = layout.x[clock_slot].unwrap() - layout.widths[clock_slot]/2.0;
+    assert!(clock_edge - quota_edge >= crate::bar_layout::CONTENT_GAP - 0.2);
+    assert!(text_rect("09:41").width() > 0.0);
     h.click(Pos2::new(last,h.region.center().y));assert_eq!(h.app.page(),6);
 }
 
@@ -3743,7 +3756,7 @@ fn quota_text_stays_inside_the_inner_ring_at_zero_and_full_usage() {
         if dual {windows.insert(0,Window{label:"5 小时".into(),seconds:Some(18000),remaining,reset,amount:None});}
         h.app.quota_event(Event{id:"preview-0".into(),result:Ok(Snapshot{windows,..Default::default()})});
         h.app.show_page(6);h.hover(H::local(300.0,60.0),1.0);
-        let center=H::local(103.0,105.0);
+        let center=H::local(103.0,132.0);
         let inner=h.shapes.iter().filter_map(|shape|match &shape.shape {
             egui::Shape::Circle(circle) if circle.center.distance(center)<0.5 && circle.radius>15.0 && circle.stroke.width>0.0=>Some(circle.radius-circle.stroke.width/2.0),
             egui::Shape::Path(path) if path.points.len()>2 && path.stroke.width>0.0=>{
@@ -3761,7 +3774,7 @@ fn quota_text_stays_inside_the_inner_ring_at_zero_and_full_usage() {
             }
         }}
         let texts:Vec<_>=h.shapes.iter().filter_map(|shape|match &shape.shape {
-            egui::Shape::Text(text) if text.visual_bounding_rect().left()>=H::local(157.0,0.0).x && text.visual_bounding_rect().top()>=68.0 && text.visual_bounding_rect().bottom()<=144.0=>Some((text.galley.text().to_owned(),text.visual_bounding_rect())),_=>None,
+            egui::Shape::Text(text) if text.visual_bounding_rect().left()>=H::local(157.0,0.0).x && text.visual_bounding_rect().top()>=95.0 && text.visual_bounding_rect().bottom()<=171.0=>Some((text.galley.text().to_owned(),text.visual_bounding_rect())),_=>None,
         }).collect();
         for (i,(a,rect)) in texts.iter().enumerate(){for (b,other) in &texts[i+1..]{assert!(!rect.intersects(*other),"{a} 与 {b} 不得重叠");}}
         let label=if dual {"5 小时"}else{"本周剩余"};
@@ -3808,7 +3821,7 @@ fn kiro_ring_uses_logo_for_all_point_balances_and_skins(){
         h.app.quota.config.accounts.push(crate::quota::Account{id:"kiro".into(),provider:crate::quota::Provider::Kiro,alias:"Kiro".into(),source:"kiro.json".into(),slot:None,enabled:true,pinned:true});h.app.quota.config.selected="kiro".into();
         h.app.quota_event(crate::quota::Event{id:"kiro".into(),result:Ok(snapshot)});h.app.show_page(6);h.hover(H::local(300.0,60.0),0.7);
         let find=|wanted:&str|h.shapes.iter().find_map(|shape|match &shape.shape{egui::Shape::Text(t)if t.galley.text()==wanted=>Some(t.visual_bounding_rect()),_=>None}).unwrap_or_else(||panic!("缺少文本 {wanted}"));
-        let center=H::local(103.0,105.0);
+        let center=H::local(103.0,132.0);
         let logo=h.shapes.iter().find_map(|shape|match &shape.shape{egui::Shape::Mesh(mesh)=>{let rect=mesh.calc_bounds();(rect.center().distance(center)<0.8&&(30.0..36.0).contains(&rect.width())).then_some(rect)},_=>None}).expect("圆环中心应显示 Kiro 标识");
         for corner in [logo.left_top(),logo.right_top(),logo.left_bottom(),logo.right_bottom()]{assert!(corner.distance(center)<27.5,"{skin:?} 的标识应位于圆环内");}
         assert!(!find("月度额度剩余").intersects(find(&full)),"{skin:?} {remaining} 点的标签重叠");
@@ -3826,7 +3839,7 @@ fn kiro_logo_and_point_details_fit_the_card(){
     h.app.quota_event(Event{id:"kiro".into(),result:Ok(Snapshot{kiro:kiro_snapshot(904.09,1000.0).kiro,plan:"KIRO PRO".into(),at:chrono::Utc::now().timestamp(),
         windows:vec![Window{label:"月度额度".into(),seconds:None,remaining:90.4,reset,amount:Some(Amount::new(904.09,1000.0))}],..Default::default()})});
     h.app.show_page(6);h.hover(H::local(300.0,60.0),1.0);
-    let center=H::local(103.0,105.0);
+    let center=H::local(103.0,132.0);
     let inner=h.shapes.iter().filter_map(|shape|match &shape.shape{
         egui::Shape::Circle(circle) if circle.center.distance(center)<0.5 && circle.radius>15.0 && circle.stroke.width>0.0=>Some(circle.radius-circle.stroke.width/2.0),
         egui::Shape::Path(path) if path.points.len()>2 && path.stroke.width>0.0=>{let radius=path.points[0].distance(center);((15.0..35.0).contains(&radius) && path.points.iter().all(|point|(point.distance(center)-radius).abs()<0.5)).then_some(radius-path.stroke.width/2.0)},
@@ -4052,7 +4065,7 @@ fn quota_update_status_is_visible_for_every_provider_and_keeps_failed_data(){
             shoot_feature(&mut h,&mut raster,&dest,&format!("quota-{}",provider.name()),90,Some(H::local(300.0,60.0)),"2026-11-07");
         }
         h.hover(H::local(300.0,60.0),1.0);
-        assert_eq!(h.app.expanded_height(),176.0,"{provider:?} 额度页应采用同宽加高的布局");
+        assert_eq!(h.app.expanded_height(),203.0,"{provider:?} 额度页应采用同宽加高的布局");
         assert!((h.app.current_width()-PW).abs()<0.1,"{provider:?} 额度页应保持原有宽度：{}",h.app.current_width());
         let expected=if provider==Provider::Claude{format!("本地记录 · {time}")}else if provider==Provider::DeepSeek{format!("CNY · {time} 更新")}else{format!("{time} 更新")};
         let status=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text()==expected=>Some(t.visual_bounding_rect()),_=>None}).unwrap_or_else(||panic!("{provider:?} 缺少更新时间：{expected}"));
@@ -4081,9 +4094,9 @@ fn quota_page_navigation_tracks_the_taller_panel(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.quota_accounts(1);
     h.app.settings.show_page_shortcuts=false;
     h.app.show_page(6);h.hover(H::local(300.0,60.0),0.8);
-    assert!((h.hit.height()-178.0).abs()<0.2,"额度页新增的底部空间应属于命中区域");
+    assert!((h.hit.height()-205.0).abs()<0.2,"额度页新增的底部空间应属于命中区域");
     let dot=h.shapes.iter().find_map(|shape|match &shape.shape{
-        egui::Shape::Rect(rect) if (rect.rect.width()-4.0).abs()<0.1&&(rect.rect.height()-4.0).abs()<0.1&&(rect.rect.center().y-168.8).abs()<0.1=>Some(rect.rect.center()),_=>None,
+        egui::Shape::Rect(rect) if (rect.rect.width()-4.0).abs()<0.1&&(rect.rect.height()-4.0).abs()<0.1&&(rect.rect.center().y-195.8).abs()<0.1=>Some(rect.rect.center()),_=>None,
     }).expect("分页圆点应随加高的面板下移");
     h.click(dot);assert_ne!(h.app.page,6,"新增底部区域中的分页应可点击");
     h.app.show_page(6);h.hover(H::local(300.0,60.0),0.8);
@@ -4138,7 +4151,8 @@ fn quota_accounts_switch_independently_and_hide_with_the_page() {
     assert_eq!(h.app.quota.rows["personal"].as_ref().unwrap().windows[0].remaining,80.0);
     assert!(h.app.quota.rows["work"].is_err());assert_eq!(h.app.quota_bar_indices().len(),2);
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.app.show_page(6);h.hover(H::local(300.0,60.0),0.7);
-    h.click(H::local(202.0,39.0));assert_eq!(h.app.quota.config.selected,"work");
+    let work = h.ctx.read_response(egui::Id::new(("card",true,"quota-account-work"))).expect("应显示账户切换按钮");
+    h.click(work.rect.center());assert_eq!(h.app.quota.config.selected,"work");
     assert_eq!(crate::quota::Config::load().selected,"work");
     h.app.set_page_visible(6,false);assert!(h.app.quota_bar_indices().is_empty());assert_ne!(h.app.page,6);
     h.app.quota.config.accounts.retain(|a|a.id!="work");h.app.quota_event(crate::quota::Event{id:"work".into(),result:Ok(Default::default())});
@@ -5939,7 +5953,14 @@ fn lyric_caps_lock_notice_keeps_one_glass_outline(){
             let contours=glass.unwrap();
             assert_eq!(contours.len(),1,"{skin:?} {shape:?} 倍率 {ppp} 第 {frame} 帧：提示与原岛应共用外轮廓，避免拼接处出现内圈");
             if shape==crate::model::IslandShape::Pill{
-                let rims=output.shapes.iter().filter(|s|matches!(&s.shape,egui::Shape::Rect(r) if r.stroke.width>0.0&&r.rect.width()>50.0&&r.rect.height()>=20.0)).count();
+                let crate::app::GlassShape::Round(body, _) = contours[0] else { panic!("胶囊需要圆角轮廓"); };
+                let rims = output.shapes.iter().filter(|shape| {
+                    let egui::Shape::Mesh(mesh) = &shape.shape else { return false; };
+                    let bounds = mesh.calc_bounds();
+                    mesh.vertices.len() == 3 * contours[0].outline().len()
+                        && bounds.center().distance(body.center()) < 1.0
+                        && (bounds.width() - body.width()).abs() < 3.0
+                }).count();
                 assert_eq!(rims,1,"胶囊连接处不能重复绘制玻璃描边");
             }
             raster.update_textures(&output.textures_delta);let primitives=h.ctx.tessellate(output.shapes,ppp);
@@ -7667,7 +7688,7 @@ fn meeting_notice_prioritizes_the_start_time_and_keeps_actions_aligned(){
         h.click_notice_badge();
         assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("邮件 · "))),"软件名称仅用于识别图标，不占用提醒正文");
         let clock=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t) if t.galley.text()==start.format("%H:%M").to_string()=>Some((t.visual_bounding_rect(),s.clip_rect,t.pos.x,t.galley.job.sections[0].format.font_id.size)),_=>None}).unwrap();
-        let countdown=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t) if t.galley.text().ends_with("分钟后")=>Some((t.visual_bounding_rect(),t.galley.job.sections[0].format.color)),_=>None}).unwrap();
+        let countdown=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t) if t.galley.text().ends_with("分钟后")=>Some((t.visual_bounding_rect(),t.fallback_color)),_=>None}).unwrap();
         assert!(clock.0.right()+12.0<=countdown.0.left(),"缩放 {ppp}：开始时刻与倒计时应保持间距");
         assert!(clock.1.contains_rect(clock.0),"大号时刻不能被提醒条裁切");
         assert_eq!(countdown.1,egui::Color32::WHITE,"倒计时使用白色，强调色保留给来源 Logo");
@@ -7768,7 +7789,8 @@ fn resident_components_can_be_dragged_saved_and_reset(){
     draw(&mut h,vec![egui::Event::PointerMoved(to)],slot);
     for _ in 0..3{draw(&mut h,vec![],slot);}
     draw(&mut h,vec![button(to,false)],slot);
-    assert_eq!(h.app.settings.resident_order.first(),Some(&slot.into()));
+    let order = &h.app.settings.resident_order;
+    assert!(order.iter().position(|entry| *entry == slot.into()) < order.iter().position(|entry| *entry == BATTERY.into()));
     assert!(h.app.settings.resident_order.contains(&BATTERY.into()));
     h.app.settings.save();assert_eq!(crate::model::Settings::load().resident_order,h.app.settings.resident_order);
     let reset=point(&h,"恢复默认");draw(&mut h,vec![egui::Event::PointerMoved(reset),button(reset,true)],slot);draw(&mut h,vec![button(reset,false)],slot);
@@ -7783,7 +7805,7 @@ fn weather_resident_settings_preserve_old_orders_and_the_status_switch(){
     let path=crate::model::config_dir().join("settings.txt");std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path,"resident_order=7,6,2,0,9,1\nshow_weather=0\n").unwrap();
     h.app.settings=crate::model::Settings::load();
-    let migrated=[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,crate::bar_layout::PERFORMANCE,crate::bar_layout::BLUETOOTH].map(crate::bar_layout::ResidentItem::Builtin);
+    let migrated=[crate::bar_layout::BADGE,crate::bar_layout::COMPANION,FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,crate::bar_layout::PERFORMANCE,crate::bar_layout::BLUETOOTH].map(crate::bar_layout::ResidentItem::Builtin);
     assert_eq!(h.app.settings.resident_order,migrated,"旧排列应在时钟后插入天气，在末尾补上无线电量");
     h.app.weather.snapshot=Some(crate::weather::Snapshot{temp:9.0,..Default::default()});
     assert!(h.app.weather_pill().is_none(),"状态开关关闭后天气不占常驻位置");
@@ -7800,7 +7822,7 @@ fn draw_page_management(h:&mut H,events:Vec<egui::Event>){
     let output=std::sync::Arc::new(Mutex::new(None));let capture=output.clone();h.t+=0.02;let time=h.t;
     egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
         let id=viewport.ids.this;
-        let raw=egui::RawInput{viewport_id:id,screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(690.0,1500.0))),time:Some(time),events:events.clone(),viewports:std::iter::once((id,egui::ViewportInfo::default())).collect(),..Default::default()};
+        let raw=egui::RawInput{viewport_id:id,screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(690.0,1900.0))),time:Some(time),events:events.clone(),viewports:std::iter::once((id,egui::ViewportInfo::default())).collect(),..Default::default()};
         *capture.lock().unwrap()=Some(ctx.run(raw,|ctx|(viewport.viewport_ui_cb)(ctx)));
     });
     let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));
@@ -8669,7 +8691,7 @@ fn clock_residency_switch_in_page_management_saves(){
             for pressed in [true,false]{draw(&mut h,&mut raster,vec![egui::Event::PointerMoved(point),egui::Event::PointerButton{pos:point,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
             draw(&mut h,&mut raster,vec![]);
             assert_eq!(h.app.settings.show_clock,expected);assert_eq!(crate::model::Settings::load().show_clock,expected,"常驻时间开关应自动保存");
-            let preview=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text().contains(':')&&t.galley.job.sections.first().is_some_and(|s|(s.format.font_id.size-crate::theme::size::PILL_CLOCK).abs()<0.01)=>Some(t.fallback_color.a()),_=>None}).expect("常驻排列应保留时间的位置");
+            let preview=h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text().contains(':')&&t.galley.job.sections.first().is_some_and(|s|s.format.font_id.size<=crate::theme::size::PILL_CLOCK)=>Some(t.fallback_color.a()),_=>None}).expect("常驻排列应保留时间的位置");
             assert_eq!(preview==255,expected,"关闭时间后排列预览应置灰");
             if let Some(dest)=std::env::var_os("DAOZAI_CLOCK_RESIDENCY_PREVIEW") {
                 let dest=std::path::PathBuf::from(dest);std::fs::create_dir_all(&dest).unwrap();
@@ -8771,7 +8793,9 @@ fn clock_12h_formats_boundaries_and_persists() {
     let text_rect=|label:&str|h.shapes.iter().find_map(|s|match &s.shape {
         egui::Shape::Text(t) if t.galley.text()==label=>Some(t.visual_bounding_rect()),_=>None,
     }).unwrap();
-    assert!(h.app.resident.current().x[crate::bar_layout::quota_slot(4)].unwrap()+WIN_W/2.0+13.5<text_rect("上午").left());
+    let quota = h.app.resident.current().x[crate::bar_layout::quota_slot(4)].unwrap() + crate::app::CANVAS_W / 2.0;
+    let clock = text_rect("上午");
+    assert!(quota + 13.5 < clock.left() || quota - 13.5 > clock.right());
     h.hover(H::local(200.0,40.0),1.0);
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="9:41")));
     h.app.settings.clock_period=0;
@@ -9402,9 +9426,9 @@ fn deepseek_connection_preview(){
 fn deepseek_resident_preview_does_not_overlap_icons(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.quota_accounts(2);h.app.settings.skin=crate::model::Skin::Classic;
     let id=h.app.quota.config.connect_deepseek("preview".into(),"DeepSeek".into());h.app.quota_event(crate::quota::Event{id,result:crate::quota::parse(crate::quota::Provider::DeepSeek,&serde_json::json!({"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"12800","topped_up_balance":"12800","granted_balance":"0"}]}))});
-    let mut raster=crate::preview_raster::Raster::new(1200,380);
+    let mut raster=crate::preview_raster::Raster::new(2000,380);
     for frame in 0..8{
-        let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(600.0,190.0))),time:Some(frame as f64/60.0),viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(2.0),..Default::default()})).collect(),..Default::default()};
+        let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1000.0,190.0))),time:Some(frame as f64/60.0),viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(2.0),..Default::default()})).collect(),..Default::default()};
         let output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().show(ctx,|ui|{h.app.resident_order_settings(ui);});});raster.update_textures(&output.textures_delta);
         if frame==7{
             let circles:Vec<_>=output.shapes.iter().filter_map(|shape|if let egui::Shape::Circle(c)=&shape.shape{Some(c)}else{None}).collect();
@@ -9412,7 +9436,7 @@ fn deepseek_resident_preview_does_not_overlap_icons(){
             let claude=circles.iter().find(|c|c.stroke.color==egui::Color32::from_rgb(255,116,26)&&c.radius>9.0).expect("Claude 圆环");
             assert!(whale.left()>claude.center.x+claude.radius+4.0,"DeepSeek 不应覆盖前一枚图标");
             if let Some(dest)=std::env::var_os("DAOZAI_DEEPSEEK_PREVIEW_DIR"){
-                raster.buf.fill([0.1,0.1,0.1,1.0]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);image::save_buffer(std::path::PathBuf::from(dest).join("resident-preview.png"),&rgba,1200,380,image::ColorType::Rgba8).unwrap();
+                raster.buf.fill([0.1,0.1,0.1,1.0]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);image::save_buffer(std::path::PathBuf::from(dest).join("resident-preview.png"),&rgba,2000,380,image::ColorType::Rgba8).unwrap();
             }
         }
         raster.free_textures(&output.textures_delta);

@@ -311,7 +311,7 @@ mod tests {
             let half = layout.widths[slot] / 2.0;
             (x - half, x + half)
         }).collect();
-        assert!(boxes.windows(2).all(|slots| slots[1].0 - slots[0].1 > 11.9));
+        assert!(boxes.windows(2).all(|slots| slots[1].0 - slots[0].1 > CONTENT_GAP - 0.1));
         assert!(layout.quota_slots().all(|slot| !slots.contains(&slot)));
     }
 

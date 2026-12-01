@@ -2286,7 +2286,7 @@ impl App {
                     self.settings_sidebar_builtin(ui, (name, start, end), row_h, row_gap);
                 }
             });
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(settings_color(ctx,Color32::from_rgb(25,25,27),Color32::from_rgb(246,247,249))).inner_margin(egui::Margin::symmetric(22,16))).show(ctx,|ui|{
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(settings_color(ctx,Color32::from_rgb(28,28,32),Color32::from_rgb(248,248,251))).inner_margin(egui::Margin::symmetric(22,16))).show(ctx,|ui|{
                 settings_apply_style(ui);
                 #[cfg(feature="sdk-js")]
                 let plugin = plugin_pages.iter().find(|(id, _)| {
@@ -2430,26 +2430,6 @@ impl App {
                                 self.module_on(crate::app::QUOTA_PAGE),&mut self.quota.config.compact);
                             if before!=self.quota.config.compact {self.quota.config.save();}
                         });
-                        settings_label(ui,"徽标与智能体");
-                        settings_card(ui,|ui|{
-                            setting_row(ui,"显示徽标","点击徽标打开智能体运行状态",&mut self.settings.companion_badge);
-                            settings_control_row_right(ui,"徽标样式",|ui|{ui.selectable_value(&mut self.settings.badge_style,0,"Windows 蓝色徽标");ui.selectable_value(&mut self.settings.badge_style,1,"中国传媒大学校徽");});
-                            setting_row(ui,"智能体状态","收起时显示品牌图标和工作状态灯",&mut self.settings.companion_bar);
-                            ui.add_enabled_ui(self.settings.companion_bar,|ui|{
-                                setting_row(ui,"状态文字","单个智能体时显示思考中、已完成等文字",&mut self.settings.companion_labels);
-                                setting_row(ui,"空闲时显示待办和日程","智能体空闲时显示下一条日程，有待办时交替显示",&mut self.settings.companion_todos);
-                                settings_control_row_right(ui,"最多显示图标",|ui|{ui.add(egui::Slider::new(&mut self.settings.companion_max_icons,1..=6).suffix(" 个"));});
-                                settings_control_row_right(ui,"完成后停留",|ui|{ui.add(egui::Slider::new(&mut self.settings.companion_done_seconds,1..=10).suffix(" 秒"));});
-                            });
-                        });
-                        settings_label(ui,"连接与解锁");
-                        settings_card(ui,|ui|{
-                            setting_row(ui,"VPN 延迟提示","VPN 连接时显示彩色时间胶囊：绿色低延迟、黄色较高延迟、红色很高延迟",&mut self.settings.vpn_clock);
-                            ui.add_enabled_ui(self.settings.vpn_clock,|ui|{setting_row(ui,"时间胶囊底色","开启后以明亮整块胶囊显示 VPN 状态，关闭后恢复普通时间",&mut self.settings.vpn_tint);});
-                            ui.separator();
-                            setting_row(ui,"解锁问候","在岛内播放蓝色解锁提示和面容动画",&mut self.settings.unlock_feedback);
-                            ui.add_enabled_ui(self.settings.unlock_feedback,|ui|{settings_control_row_right(ui,"问候停留",|ui|{ui.add(egui::Slider::new(&mut self.settings.unlock_seconds,1..=8).suffix(" 秒"));});});
-                        });
                         settings_label(ui,crate::tr!("功能页面", "Feature Pages"));
                         settings_card(ui,|ui|{
                             #[cfg(feature = "sdk-js")]
@@ -2561,6 +2541,26 @@ impl App {
                                 ui.add_space(5.0);
                                 ui.label(egui::RichText::new(crate::tr!("至少保留一个页面。", "Keep at least one page.")).size(11.0).color(settings_color(ctx,Color32::from_gray(180),Color32::from_gray(75))));
                             }
+                        });
+                        settings_label(ui,"徽标与智能体");
+                        settings_card(ui,|ui|{
+                            setting_row(ui,"显示徽标","点击徽标打开智能体运行状态",&mut self.settings.companion_badge);
+                            settings_control_row_right(ui,"徽标样式",|ui|{ui.selectable_value(&mut self.settings.badge_style,0,"Windows 蓝色徽标");ui.selectable_value(&mut self.settings.badge_style,1,"中国传媒大学校徽");});
+                            setting_row(ui,"智能体状态","收起时显示品牌图标和工作状态灯",&mut self.settings.companion_bar);
+                            ui.add_enabled_ui(self.settings.companion_bar,|ui|{
+                                setting_row(ui,"状态文字","单个智能体时显示思考中、已完成等文字",&mut self.settings.companion_labels);
+                                setting_row(ui,"空闲时显示待办和日程","智能体空闲时显示下一条日程，有待办时交替显示",&mut self.settings.companion_todos);
+                                settings_control_row_right(ui,"最多显示图标",|ui|{ui.add(egui::Slider::new(&mut self.settings.companion_max_icons,1..=6).suffix(" 个"));});
+                                settings_control_row_right(ui,"完成后停留",|ui|{ui.add(egui::Slider::new(&mut self.settings.companion_done_seconds,1..=10).suffix(" 秒"));});
+                            });
+                        });
+                        settings_label(ui,"连接与解锁");
+                        settings_card(ui,|ui|{
+                            setting_row(ui,"VPN 延迟提示","VPN 连接时显示彩色时间胶囊：绿色低延迟、黄色较高延迟、红色很高延迟",&mut self.settings.vpn_clock);
+                            ui.add_enabled_ui(self.settings.vpn_clock,|ui|{setting_row(ui,"时间胶囊底色","开启后以明亮整块胶囊显示 VPN 状态，关闭后恢复普通时间",&mut self.settings.vpn_tint);});
+                            ui.separator();
+                            setting_row(ui,"解锁问候","在岛内播放蓝色解锁提示和面容动画",&mut self.settings.unlock_feedback);
+                            ui.add_enabled_ui(self.settings.unlock_feedback,|ui|{settings_control_row_right(ui,"问候停留",|ui|{ui.add(egui::Slider::new(&mut self.settings.unlock_seconds,1..=8).suffix(" 秒"));});});
                         });
                     }
                     0=>{
