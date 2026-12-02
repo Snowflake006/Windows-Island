@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $project=Split-Path $PSScriptRoot -Parent
 if(-not $Executable){$Executable=Join-Path $project 'target\release\daozai.exe'}
 if(-not $OutputDirectory){$OutputDirectory=Join-Path $project 'dist'}
-$version=[regex]::Match((Get-Content (Join-Path $project 'Cargo.toml') -Raw),'(?m)^version = "([^"]+)"').Groups[1].Value
+$version = (Get-Content -Raw (Join-Path $project 'VERSION')).Trim()
 $binary=Get-Item -LiteralPath $Executable
 if($binary.VersionInfo.FileVersion -notin @($version,"$version.0")){throw '程序版本与发布版本不一致'}
 $output=[IO.Path]::GetFullPath($OutputDirectory)

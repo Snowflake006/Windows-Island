@@ -784,6 +784,13 @@ impl WgpuWinitRunning<'_> {
                         readback_region = capture.region;
                         return false;
                     }
+                    if let Some(region) = data.data.as_ref()
+                        .and_then(|tag| tag.downcast_ref::<egui_wgpu::capture::ReadbackRegion>())
+                    {
+                        screenshot_commands.push(data.clone());
+                        readback_region = Some(*region);
+                        return false;
+                    }
                     has_pending_screenshot = true;
                 }
                 true

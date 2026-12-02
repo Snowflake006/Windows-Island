@@ -589,11 +589,27 @@ fn weather_attribution_opens_its_source_without_changing_pages(){
 fn weather_refresh_keeps_music_and_settings_shortcuts_separate(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.media=crate::smtc::NowPlaying{source:"cloudmusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing:true,..Default::default()};
-    h.app.show_page(8);h.hover(H::local(300.0,60.0),1.0);
-    let rect=|name|h.ctx.read_response(egui::Id::new(("card",true,name))).unwrap().rect;
-    let refresh=rect("weather-header-action");
-    assert!(!refresh.intersects(rect("header-music")));
-    assert!(!refresh.intersects(rect("page-settings")));
+    h.app.settings.vpn_clock = true;
+    h.companion.vpn.connected = true;
+    h.companion.vpn.delay = Some(139.0);
+    h.app.show_page(8);
+    for solar in [false, true] {
+        h.app.weather.solar_open = solar;
+        h.hover(H::local(300.0, 60.0), 1.0);
+        assert!(h.app.vpn_status_space() > 0.0);
+        let rect = |name| h.ctx.read_response(egui::Id::new(("card", true, name))).unwrap().rect;
+        let action = rect("weather-header-action");
+        assert!(!action.intersects(rect("header-music")));
+        assert!(!action.intersects(rect("page-settings")));
+        let labels = if solar { ["日出", "日落"] } else { ["当地", "天气"] };
+        for label in labels {
+            let title = h.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => Some(text.visual_bounding_rect()),
+                _ => None,
+            }).expect("天气标题应可见");
+            assert!(title.right() + 6.0 < action.left(), "{label} 与按钮重叠");
+        }
+    }
 }
 
 #[test]

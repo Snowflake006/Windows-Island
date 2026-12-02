@@ -41,7 +41,7 @@ fn apply_backend_fallback() -> Option<String> {
     let detail = std::fs::read_to_string(&path).ok()?;
     let _ = std::fs::remove_file(&path);
     let mut settings = crate::model::Settings::load();
-    if !settings.render_compat || compat_prefers_vulkan() { return None; }
+    if compat_prefers_vulkan() { return None; }
     let when = chrono::Local::now().format("%m-%d %H:%M");
     let detail = detail.trim();
     std::fs::write(vulkan_preference(), "1").ok()?;

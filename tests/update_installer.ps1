@@ -15,6 +15,10 @@ try {
     $fixture = Join-Path $testRoot 'fixture.exe'
     & $compiler /nologo /target:winexe "/out:$fixture" $source
     if ($LASTEXITCODE -ne 0) { throw '测试程序编译失败' }
+    $hotfix = Join-Path $testRoot 'hotfix.exe'
+    (Get-Content -LiteralPath $source -Raw).Replace('"9.8.7"', '"9.8.7.1"') | Set-Content -LiteralPath $source
+    & $compiler /nologo /target:winexe "/out:$hotfix" $source
+    if ($LASTEXITCODE -ne 0) { throw 'Hotfix fixture compilation failed' }
     $installer = Join-Path $testRoot 'apply.ps1'
     [IO.File]::WriteAllText($installer, [IO.File]::ReadAllText((Join-Path $project 'installer\update.ps1')), [Text.UTF8Encoding]::new($true))
     $targetDir = Join-Path $testRoot 'installed'
@@ -23,7 +27,7 @@ try {
     $data = Join-Path $targetDir 'settings.json'
     Set-Content -LiteralPath $data -Value 'keep-user-data'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    foreach ($case in @('success','inherited-shell','bad-hash','wrong-version','traversal')) {
+    foreach ($case in @('success','hotfix','inherited-shell','bad-hash','wrong-version','traversal')) {
         Remove-Item -LiteralPath (Join-Path $targetDir 'started.txt') -ErrorAction SilentlyContinue
         Set-Content -LiteralPath $target -Value 'previous-program'
         $before = (Get-FileHash -LiteralPath $target).Hash
@@ -31,9 +35,10 @@ try {
         New-Item -ItemType Directory -Path $work -Force | Out-Null
         $archive = Join-Path $work 'update.zip'
         $zip = [IO.Compression.ZipFile]::Open($archive, [IO.Compression.ZipArchiveMode]::Create)
-        $version = if ($case -eq 'wrong-version') {'9.8.8'} else {'9.8.7'}
+        $version = if ($case -eq 'hotfix') {'9.8.7.1'} elseif ($case -eq 'wrong-version') {'9.8.8'} else {'9.8.7'}
         $entry = if ($case -eq 'traversal') {'../daozai.exe'} else {"Windows-Island-v$version-windows-x64/Windows Island.exe"}
-        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $fixture, $entry) | Out-Null
+        $expectedBinary = if ($case -eq 'hotfix') { $hotfix } else { $fixture }
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $expectedBinary, $entry) | Out-Null
         $zip.Dispose()
         Set-Content -LiteralPath (Join-Path $work 'version.txt') -Value $version
         $hash = if ($case -eq 'bad-hash') {'a' * 64} else {(Get-FileHash -LiteralPath $archive).Hash}
@@ -54,9 +59,9 @@ try {
             & $shell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $installer -WorkPath $work -TargetExe $target -ParentProcessId 0
             $code = $LASTEXITCODE
         }
-        if ($case -in @('success','inherited-shell')) {
+        if ($case -in @('success','hotfix','inherited-shell')) {
             if ($code -ne 0) { throw "更新安装失败：$case" }
-            if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $fixture).Hash) { throw '未替换为新版程序' }
+            if ((Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $expectedBinary).Hash) { throw '未替换为新版程序' }
             for ($attempt=0; $attempt -lt 50 -and -not (Test-Path -LiteralPath (Join-Path $targetDir 'started.txt')); $attempt++) { Start-Sleep -Milliseconds 100 }
             if (-not (Test-Path -LiteralPath (Join-Path $targetDir 'started.txt'))) { throw '更新后没有重启' }
         } else {

@@ -365,8 +365,16 @@ impl Worker {
         let power = Arc::new(AtomicU16::new(0));
         let wants_power = Arc::clone(&power);
         std::thread::spawn(move || {
-            let mut sampler = windows::Sampler::default();
+            let mut sampler = None;
             loop {
+                if !repaint.load(Ordering::Relaxed) {
+                    sampler = None;
+                    if !matches!(stopped.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Timeout)) {
+                        break;
+                    }
+                    continue;
+                }
+                let sampler = sampler.get_or_insert_with(windows::Sampler::default);
                 let at = Instant::now();
                 let reading = sampler.read_requested(at, wants_detail.load(Ordering::Relaxed), wants_temperature.load(Ordering::Relaxed), wants_power.load(Ordering::Relaxed));
                 {
@@ -423,6 +431,7 @@ impl Monitor {
                     reading.clear_temperatures();
                 }
             }
+            if self.worker.is_none() && !visible { return; }
             let worker = self.worker.get_or_insert_with(|| Worker::start(ctx.clone(), visible, temperature));
             worker.visible.store(visible, std::sync::atomic::Ordering::Relaxed);
             worker.detail.store(detail, std::sync::atomic::Ordering::Relaxed);

@@ -215,7 +215,7 @@ impl State {
                             ui.vertical(|ui| {
                                 ui.label(egui::RichText::new("Windows Island有新版本了").font(theme::font(21.0,W::Semibold)));
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(option_env!("DAOZAI_BUILD_LABEL").unwrap_or(env!("CARGO_PKG_VERSION"))).color(theme::DIM));
+                                    ui.label(egui::RichText::new(option_env!("DAOZAI_BUILD_LABEL").unwrap_or(env!("WINDOWS_ISLAND_VERSION"))).color(theme::DIM));
                                     ui.label(egui::RichText::new("→").color(theme::DIM));
                                     egui::Frame::new().fill(theme::alpha_blue(0.12)).corner_radius(6.0)
                                         .inner_margin(egui::Margin::symmetric(8,3)).show(ui, |ui| {
@@ -387,11 +387,11 @@ fn check_error(error: ureq::Error) -> String {
 
 fn check() -> Result<Option<Release>, String> {
     let response = http_agent()?
-        .get(API).set("User-Agent", concat!("Windows-Island/", env!("CARGO_PKG_VERSION")))
+        .get(API).set("User-Agent", concat!("Windows-Island/", env!("WINDOWS_ISLAND_VERSION")))
         .set("Accept", "application/vnd.github+json").call().map_err(check_error)?;
     let value: serde_json::Value = serde_json::from_reader(response.into_reader())
         .map_err(|_| "更新信息格式异常，请稍后重试".to_owned())?;
-    release_info(&value, env!("CARGO_PKG_VERSION"))
+    release_info(&value, env!("WINDOWS_ISLAND_VERSION"))
 }
 
 fn release_info(value: &serde_json::Value, current: &str) -> Result<Option<Release>, String> {
@@ -470,11 +470,11 @@ fn launch_installer(work: &std::path::Path) -> Result<(), String> {
 #[cfg(not(windows))]
 fn launch_installer(_: &std::path::Path) -> Result<(), String> { Err("仅支持 Windows 应用内更新".into()) }
 
-fn version(value: &str) -> Option<[u64; 3]> {
+fn version(value: &str) -> Option<[u64; 4]> {
     let mut parts = value.strip_prefix('v').unwrap_or(value).split('.');
-    let mut numbers = [0; 3];
-    for number in &mut numbers {
-        let part = parts.next()?;
+    let mut numbers = [0; 4];
+    for (index, number) in numbers.iter_mut().enumerate() {
+        let Some(part) = parts.next() else { return (index == 3).then_some(numbers); };
         if part.is_empty() || !part.bytes().all(|c| c.is_ascii_digit()) { return None; }
         *number = part.parse().ok()?;
     }
@@ -664,6 +664,8 @@ mod tests {
     }
     #[test]
     fn compares_versions_numerically_and_never_downgrades() {
+        assert_eq!(parse_release(&release("v2.0.4.1"), "2.0.4"), Ok(Some("v2.0.4.1".into())));
+        assert_eq!(parse_release(&release("v2.0.4"), "2.0.4.1"), Ok(None));
         for tag in ["v0.6.40", "0.10.0", "v1.0.0"] {
             assert_eq!(parse_release(&release(tag), "0.6.39"), Ok(Some(tag.into())));
         }
@@ -673,7 +675,7 @@ mod tests {
     }
     #[test]
     fn rejects_invalid_and_unpublished_releases() {
-        for tag in ["", "latest", "v1.0", "v1.0.0.1", "v1.0.0-beta", "v+1.0.0"] {
+        for tag in ["", "latest", "v1.0", "v1.0.0.1.1", "v1.0.0-beta", "v+1.0.0"] {
             assert!(parse_release(&release(tag), "0.6.39").is_err());
         }
         for field in ["draft", "prerelease"] {

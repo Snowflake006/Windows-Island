@@ -248,7 +248,7 @@ fn about() {
     let text = wide(&crate::tr!(
         "Windows Island {version}\n\nWindows 桌面灵动岛小助手\n退出请右键托盘图标，选择「退出」。",
         "Windows Island {version}\n\nA desktop island for Windows.\nTo quit, right-click the tray icon and select Quit.";
-        version=env!("CARGO_PKG_VERSION")
+        version=env!("WINDOWS_ISLAND_VERSION")
     ));
     let title = wide(crate::tr!("关于 Windows Island", "About Windows Island"));
     unsafe {

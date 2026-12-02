@@ -936,7 +936,7 @@ impl App {
     }
 
     fn weather_header_action(&mut self, c:&Card) {
-        const X:f32=34.0;
+        const X:f32=154.0;
         const Y:f32=34.0;
         const WIDTH:f32=76.0;
         const HEIGHT:f32=19.0;

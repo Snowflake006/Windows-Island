@@ -30,6 +30,8 @@ fn find_rc() -> Option<PathBuf> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=VERSION");
+    println!("cargo:rustc-env=WINDOWS_ISLAND_VERSION={}", include_str!("VERSION").trim());
     println!("cargo:rerun-if-changed=app.rc");
     println!("cargo:rerun-if-changed=assets/daozai.ico");
     println!("cargo:rerun-if-changed=build.rs");

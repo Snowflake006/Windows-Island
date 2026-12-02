@@ -136,7 +136,71 @@ pub fn run(options:eframe::NativeOptions,launch:impl FnMut(eframe::NativeOptions
     // 上次崩在显卡 OpenGL 驱动里时，崩溃处理留下的标记会在这里转成设置。
     let _=daozai::renderer::apply_pending_fallback();
     let renderer=std::env::var("DAOZAI_RENDERER").unwrap_or_default();
-    run_with_renderer(&renderer,options,launch)
+    #[cfg(windows)]
+    { run_efficient(&renderer, options, launch) }
+    #[cfg(not(windows))]
+    { run_with_renderer(&renderer, options, launch) }
+}
+
+/// Windows never lets a display's owner or the driver choose a discrete render device.
+#[cfg(windows)]
+fn run_efficient(
+    renderer: &str,
+    mut options: eframe::NativeOptions,
+    mut launch: impl FnMut(eframe::NativeOptions) -> eframe::Result<()>,
+) -> eframe::Result<()> {
+    use eframe::wgpu::{Backends, DeviceType};
+    let vulkan_first = renderer.trim().eq_ignore_ascii_case("vulkan")
+        || daozai::renderer::compat_prefers_vulkan();
+    let backends = if vulkan_first { [Backends::VULKAN, Backends::DX12] }
+        else { [Backends::DX12, Backends::VULKAN] };
+    #[cfg(feature = "sdk-material")]
+    {
+        let debug = daozai::material::debug_requested();
+        #[cfg(feature = "sdk-js")]
+        let installed = daozai::renderer::compat_requested()
+            && !daozai::material::falling_back()
+            && daozai::sdk_spike::LocalPlugins::startup_material(&daozai::model::config_dir().join("local-plugins"));
+        #[cfg(not(feature = "sdk-js"))]
+        let installed = false;
+        daozai::material::configure_startup(&mut options, true, debug || installed);
+    }
+    daozai::renderer::set_compat_active(true);
+    let mut errors = Vec::new();
+    for (kind, backend) in [
+        (DeviceType::IntegratedGpu, backends[0]),
+        (DeviceType::IntegratedGpu, backends[1]),
+        (DeviceType::Cpu, Backends::DX12),
+        (DeviceType::Cpu, Backends::VULKAN),
+    ] {
+        let mut attempt = compatible(options.clone(), backend);
+        let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut attempt.wgpu_options.wgpu_setup else {
+            return Err(eframe::Error::AppCreation("低功耗渲染要求新建图形设备".into()));
+        };
+        setup.power_preference = eframe::wgpu::PowerPreference::LowPower;
+        setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
+            adapters.iter().find(|adapter| adapter.get_info().device_type == kind
+                && surface.is_none_or(|surface| adapter.is_surface_supported(surface)))
+                .cloned().ok_or_else(|| format!("{backend:?} 没有可用的 {kind:?} 渲染设备"))
+        }));
+        #[cfg(feature = "sdk-material")]
+        if kind == DeviceType::Cpu { attempt.wgpu_options.direct_composition = false; }
+        match launch(attempt.clone()) {
+            #[cfg(feature = "sdk-material")]
+            Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::DirectComposition(_)))
+                if attempt.wgpu_options.direct_composition => {
+                attempt.wgpu_options.direct_composition = false;
+                match launch(attempt) {
+                    Err(eframe::Error::Wgpu(error)) => errors.push(error.to_string()),
+                    result => return result,
+                }
+            }
+            Err(eframe::Error::Wgpu(error)) => errors.push(error.to_string()),
+            result => return result,
+        }
+    }
+    daozai::renderer::set_compat_active(false);
+    Err(eframe::Error::AppCreation(format!("无法启动核显或软件渲染：{}", errors.join("；")).into()))
 }
 
 /// 排障时 `wgpu` 走正常的兼容后端顺序，`vulkan` 只尝试 Vulkan。

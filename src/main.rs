@@ -1022,7 +1022,7 @@ impl eframe::App for Shell {
         // 页面自己驱动的动画（天气日出日落、性能详情、翻页后的页面缓动）靠 egui 立即重绘推进，
         // 兼容渲染下也按交互帧交付。插件状态页已经在 FrameOut 标记画布动画，截图回调的重绘只负责交付。
         let page_animating = self.app.render_compat_running && out.expanded
-            && !self.app.is_plugin_status_page() && ctx.requested_repaint_last_pass();
+            && !self.app.is_plugin_status_page() && out.repaint_after <= Duration::from_millis(17);
         #[cfg(windows)]
         let interactive_transition = !self.hidden && (out.interactive_transition || page_animating);
         #[cfg(windows)]
@@ -1113,13 +1113,19 @@ impl eframe::App for Shell {
                                 egui::UserData::new(eframe::InteractiveCapture { deadline, region: None })
                             } else if capture_transition && self.app.render_compat_running {
                                 let region = native.layered_readback_surface().filter(|_| !retry_full).and_then(|surface| {
-                                    self.layered_capture_bounds = self.layered_capture_bounds.union(ctx.paint_bounds()).union(out.region);
+                                    self.layered_capture_bounds = self.layered_capture_bounds.union(ctx.paint_bounds())
+                                        .union(out.hit).union(out.notice_hit.unwrap_or(egui::Rect::NOTHING));
                                     daozai::layered::readback_region(surface, self.layered_capture_bounds, ctx.pixels_per_point())
                                 });
                                 egui::UserData::new(eframe::InteractiveCapture {
                                     deadline: self.frame_at + Duration::from_secs_f64(1.0 / 60.0),
                                     region,
                                 })
+                            } else if self.app.render_compat_running {
+                                native.layered_readback_surface().filter(|_| !retry_full).and_then(|surface| {
+                                    let bounds = ctx.paint_bounds().union(out.hit).union(out.notice_hit.unwrap_or(egui::Rect::NOTHING));
+                                    daozai::layered::readback_region(surface, bounds, ctx.pixels_per_point())
+                                }).map_or_else(Default::default, egui::UserData::new)
                             } else {Default::default()};
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(data));
                         }
