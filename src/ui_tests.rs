@@ -11813,23 +11813,28 @@ fn performance_program_list_scrolls_under_the_wheel_without_turning_pages() {
 
 #[cfg(windows)]
 #[test]
-fn performance_keeps_sampling_across_hidden_and_open_views() {
-    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    let mut h=H::new();
-    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE,true);
-    h.app.settings.performance_bar=crate::performance::BarStyle::Network;
-    h.fullscreen=true;
+fn performance_pauses_while_hidden_and_resumes_on_open() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE, true);
+    h.app.settings.show_performance = true;
+    h.app.settings.performance_bar = crate::performance::BarStyle::Network;
+    h.fullscreen = true;
     h.frame(vec![]);
-    std::thread::sleep(std::time::Duration::from_millis(3400));
-    h.fullscreen=false;
+    std::thread::sleep(std::time::Duration::from_millis(1200));
     h.frame(vec![]);
-    assert!(h.app.performance.history.len()>=3,"隐藏时也要按秒采样");
-    assert!(h.app.performance.latest.cpu.is_some());
-    let at=h.app.performance.history.back().unwrap().0;
+    assert!(h.app.performance.history.is_empty(), "隐藏时不启动系统采样");
+
+    h.fullscreen = false;
     h.app.show_page(crate::app::PERFORMANCE_PAGE);
-    h.frame(vec![]);
-    assert!(h.app.performance.latest.cpu.is_some() && h.app.performance.history.back().unwrap().0>=at);
-    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE,false);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while h.app.performance.latest.cpu.is_none() {
+        assert!(std::time::Instant::now() < deadline, "打开性能页后应恢复采样");
+        h.frame(vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+    assert!(h.app.performance.history.len() >= 2);
+    h.app.set_page_visible(crate::app::PERFORMANCE_PAGE, false);
     h.frame(vec![]);
     assert!(h.app.performance.history.is_empty());
 }
