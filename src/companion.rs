@@ -180,8 +180,7 @@ impl App {
             && self.resident_meeting().is_some_and(|event|event.title.trim().chars().count()<=10)
     }
     pub(crate) fn companion_keeps_full_label(&self)->bool {
-        if self.companion.greeting(self.t){return false;}
-        self.companion_has_short_meeting()
+        self.companion.greeting(self.t) || self.companion_has_short_meeting()
             || (self.settings.companion_labels && self.resident_agents().len()==1)
     }
     pub(crate) fn companion_min_width(&self)->f32 {
@@ -194,7 +193,7 @@ impl App {
                 let galley=fonts.layout_no_wrap("已解锁".into(),theme::font(11.0,W::Semibold),Color32::WHITE);
                 galley.size().x.max(galley.mesh_bounds.right())
             })+1.0/ctx.pixels_per_point();
-            return label + 24.0 + AGENT_GAP;
+            return label + 24.0 + AGENT_GAP + 3.0;
         }
         match self.resident_agents(){
             []=>{
@@ -299,10 +298,21 @@ impl App {
             let age=(self.t-self.companion.unlock_at.unwrap()) as f32;
             let a=(age/0.24).min(1.0)*((self.companion.greeting_duration() as f32-age)/0.35).min(1.0);let cc=c.faded(a);
             let xx=x+12.0;let yy=15.0;let k=0.82+0.18*crate::anim::smoothstep(0.0,0.5,age);
-            let cc=cc.scaled(xx,yy,k);cc.circle(xx-4.0,yy-3.0,1.2,theme::BLUE);cc.circle(xx+4.0,yy-3.0,1.2,theme::BLUE);
-            let points=(0..=16).map(|i|{let u=i as f32/16.0;cc.pos(xx-6.0+12.0*u,yy+2.0+3.5*(u*std::f32::consts::PI).sin())}).collect();
-            cc.painter.add(egui::Shape::line(points,egui::Stroke::new(1.4*cc.s,theme::BLUE)));
-            cc.text(x+24.0+AGENT_GAP,19.0,"已解锁",11.0,W::Semibold,theme::WHITE,H::Left);return;
+            let face=cc.scaled(xx,yy,k);
+            face.circle(xx-4.0,yy-3.0,1.2,theme::BLUE);
+            face.circle(xx+4.0,yy-3.0,1.2,theme::BLUE);
+            let points=(0..=16).map(|i|{let u=i as f32/16.0;face.pos(xx-6.0+12.0*u,yy+2.0+3.5*(u*std::f32::consts::PI).sin())}).collect();
+            face.painter.add(egui::Shape::line(points,egui::Stroke::new(1.4*face.s,theme::BLUE)));
+            let label_x = x + 24.0 + AGENT_GAP;
+            let slot = cc.painter.clip_rect();
+            let label = cc.galley("已解锁", 11.0, W::Semibold, Color32::PLACEHOLDER);
+            let left = cc.pos(label_x, 19.0).x + label.mesh_bounds.left();
+            let right = cc.pos(label_x, 19.0).x + label.mesh_bounds.right();
+            // When the body is still widening, reveal the complete label together.
+            if left >= slot.left() && right <= slot.right() {
+                cc.text(label_x,19.0,"已解锁",11.0,W::Semibold,theme::WHITE,H::Left);
+            }
+            return;
         }
         let agents=self.resident_agents();
         if agents.is_empty(){

@@ -2595,10 +2595,13 @@ impl App {
         }
         if let Some(width)=self.weather_pill_width(&ctx){layout.set_width(bar::WEATHER,width);}
         if resident_day.is_none() && !self.settings.show_clock {layout.hide_clock();}
+        let greeting_reserve = if self.companion.greeting(self.t) && !self.side() {
+            self.companion_width(&ctx) + bar::CONTENT_GAP
+        } else { 0.0 };
         let wireless=self.wireless_resident();
         // 放不下整组时不挤压其他常驻项，整组隐藏。
         let wireless_w=self.wireless_bar_width();
-        if !wireless.is_empty()&&wireless_w<=self.resident_limit()-layout.width-12.0 {layout.append_bluetooth(wireless_w);}
+        if !wireless.is_empty()&&wireless_w<=self.resident_limit()-layout.width-12.0-greeting_reserve {layout.append_bluetooth(wireless_w);}
         #[cfg(feature="sdk-js")]
         {
             let suppress = self.plugin_pins_suppressed(env);
@@ -2625,7 +2628,7 @@ impl App {
                         ctx.request_repaint();
                     }
                 }
-                layout.append_pinned(&widths, self.resident_limit());
+                layout.append_pinned(&widths, self.resident_limit() - greeting_reserve);
             }
             self.pinned_displays = displays;
             self.visible_plugin_pins.clear();

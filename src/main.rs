@@ -80,7 +80,7 @@ struct Shell {
     #[cfg(windows)]
     last_unlock: u64,
     #[cfg(windows)]
-    recovery_until: Option<Instant>,
+    recovery_started: Option<Instant>,
     /// 毛玻璃皮肤的背景亮度采样（仅毛玻璃皮肤运行）。
     #[cfg(windows)]
     backdrop: Option<daozai::backdrop::Sampler>,
@@ -423,7 +423,7 @@ impl Shell {
             #[cfg(windows)] tray_opening:None,
             #[cfg(windows)] hidden:false,
             #[cfg(windows)] last_unlock:0,
-            #[cfg(windows)] recovery_until:None,
+            #[cfg(windows)] recovery_started:None,
             #[cfg(windows)] backdrop:None,
             #[cfg(windows)]
             native,
@@ -945,7 +945,7 @@ impl eframe::App for Shell {
         #[cfg(windows)]
         if just_unlocked {
             self.last_unlock = env.unlock_version;
-            self.recovery_until = Some(Instant::now() + Duration::from_millis(500));
+            self.recovery_started = Some(Instant::now());
             self.readback_at = None;
             self.layered_capture_bounds = egui::Rect::NOTHING;
             self.placement_at = PollClock::default();
@@ -1098,26 +1098,39 @@ impl eframe::App for Shell {
                             let region = user_data.data.as_ref()
                                 .and_then(|data| data.downcast_ref::<eframe::egui_wgpu::capture::ReadbackRegion>())
                                 .copied();
-                            Some((image.clone(), region))
+                            let capture = user_data.data.as_ref()
+                                .and_then(|data| data.downcast_ref::<eframe::InteractiveCapture>())
+                                .map(|capture| capture.deadline);
+                            Some((image.clone(), region, capture))
                         }
                         _ => None,
                     }),
                     i.events.iter().any(|e|!matches!(e,egui::Event::Screenshot{..})),
                 ));
-                let recovering = self.recovery_until.is_some_and(|until| Instant::now() < until);
-                // A frame queued before unlock, or a blank surface while DWM resumes, must not replace the last good frame.
-                let shot = shot.filter(|(image, _)| !just_unlocked && (!recovering
-                    || image.as_raw().chunks_exact(4).any(|pixel| pixel[..3] != [0, 0, 0])));
-                let result = shot.as_ref().and_then(|(image, region)| {
+                let recovery = self.recovery_started.filter(|at| at.elapsed() < Duration::from_secs(1));
+                let fresh_capture = recovery.map(|started| started + Duration::from_millis(17));
+                let shot = shot.filter(|(image, region, capture)| fresh_capture.is_none_or(|earliest| {
+                    // Ordinary requests made before unlock can have a deadline at most one frame later.
+                    region.is_none() && capture.is_some_and(|deadline| deadline >= earliest)
+                        && image.as_raw().chunks_exact(4).any(|pixel| pixel[3] != 0 && pixel[..3] != [0, 0, 0])
+                }));
+                let result = shot.as_ref().and_then(|(image, region, _)| {
                     let start = Instant::now();
-                    let result = native.present_readback(image.size, image.as_raw(), *region);
+                    let result = if recovery.is_some() {
+                        native.present_unlock_readback(image.size, image.as_raw())
+                    } else {
+                        native.present_readback(image.size, image.as_raw(), *region)
+                    };
                     readback_trace = (image.size, start.elapsed(), result == Some(true));
                     result
                 });
                 let retry_full = shot.is_some() && result.is_none();
-                if result.is_some() { self.recovery_until = None; }
-                let startup_capture=(native.waiting_for_first_layered_frame() || recovering && result.is_none())
-                    .then(||self.frame_at+Duration::from_secs_f64(1.0/60.0));
+                if result.is_some() { self.recovery_started = None; }
+                let startup_capture=(native.waiting_for_first_layered_frame() || recovery.is_some() && result.is_none())
+                    .then(|| {
+                        let next = self.frame_at + Duration::from_secs_f64(1.0/60.0);
+                        fresh_capture.map_or(next, |earliest| next.max(earliest))
+                    });
                 // 若首张截图没产生回调，也继续尝试，直到正常交接或走轮廓回退。
                 if let Some(deadline)=startup_capture {schedule_repaint(ctx,deadline.saturating_duration_since(Instant::now()));}
                 // 动画刚停稳时也交付最后一帧，避免最终位置延迟到下一次闲置刷新。

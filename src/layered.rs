@@ -288,10 +288,8 @@ impl Layered {
                 out[0] = p[2]; out[1] = p[1]; out[2] = p[0]; out[3] = p[3];
             }
             let _ = GdiFlush();
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
             let dst_pos = POINT { x: rect.left + origin[0], y: rect.top + origin[1] };
-            let (src, sz) = (POINT::default(), SIZE { cx: w, cy: h });
-            UpdateLayeredWindow(self.display, None, Some(&dst_pos), Some(&sz), self.dc, Some(&src), COLORREF(0), Some(&blend), ULW_ALPHA)?;
+            self.submit_bitmap(dst_pos)?;
             // 首次接管时，先显示已有像素的显示层，再淡化仍可见的主窗口。
             if cover || self.last.is_none() && owner_visible(owner) {
                 SetWindowPos(self.display,HWND_TOPMOST,dst_pos.x,dst_pos.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_SHOWWINDOW)?;
@@ -303,6 +301,33 @@ impl Layered {
         self.last = Some(hash);
         if !cover {self.sync(owner, false);}
         Ok(Some(true))
+    }
+
+    unsafe fn submit_bitmap(&self, position: POINT) -> windows::core::Result<()> {
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let source = POINT::default();
+        let size = SIZE { cx: self.size.0, cy: self.size.1 };
+        UpdateLayeredWindow(self.display, None, Some(&position), Some(&size), self.dc,
+            Some(&source), COLORREF(0), Some(&blend), ULW_ALPHA)
+    }
+
+    /// DWM may discard its surface on a desktop switch even though our bitmap still exists.
+    pub(crate) fn resume(&mut self, owner: HWND) -> windows::core::Result<()> {
+        unsafe {
+            hide_owner(owner, true)?;
+            if self.last.is_some() && !self.bits.is_null() && owner_visible(owner) {
+                let mut bounds = RECT::default();
+                GetWindowRect(owner, &mut bounds)?;
+                if let Err(error) = self.submit_bitmap(POINT { x: bounds.left + self.origin[0], y: bounds.top + self.origin[1] }) {
+                    // Do not reshow a surface DWM could not restore. The next frame must submit even if its pixels are identical.
+                    self.last = None;
+                    let _ = ShowWindow(self.display, SW_HIDE);
+                    return Err(error);
+                }
+                self.sync(owner, true);
+            }
+        }
+        Ok(())
     }
 
     /// 背景画布加宽时，旧画面留在原位置，等新尺寸的帧接管。
@@ -518,6 +543,12 @@ mod tests {
             assert!(IsWindowVisible(layered.display()).as_bool());
             assert_eq!(next_visible(layered.display()), Some(owner), "岛仔窗口紧贴在显示窗口下面");
             assert!(!layered.present(owner, [4, 2], &px).unwrap(), "同一画面不重复提交");
+            SetLayeredWindowAttributes(owner, COLORREF(0), 255, LWA_ALPHA).unwrap();
+            let _ = ShowWindow(layered.display(), SW_HIDE);
+            layered.resume(owner).unwrap();
+            GetLayeredWindowAttributes(owner, None, Some(&mut alpha), None).unwrap();
+            assert_eq!(alpha, OWNER_ALPHA, "解锁必须重新淡化主交换链");
+            assert!(IsWindowVisible(layered.display()).as_bool(), "恢复已缓存的有效画面");
             assert!(!layered.present(owner, [8, 1], &[0u8; 32]).unwrap(), "尺寸与窗口不符时跳过");
             SetWindowPos(owner, None, -9000, -9000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
             layered.sync(owner, false);

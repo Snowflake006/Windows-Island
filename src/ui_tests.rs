@@ -1480,6 +1480,7 @@ struct H {
     power: (Option<u8>, bool),
     network: Option<bool>,
     system_idle: Option<f64>,
+    screen: Option<Rect>,
     screen_locked: bool,
     unlock_version: u64,
     fullscreen: bool,
@@ -1504,7 +1505,7 @@ impl H {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
         app.companion.panel = false;
-        Self { ctx, app, companion: Default::default(), t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,unlock_version:0,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, companion: Default::default(), t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen:None,screen_locked:false,unlock_version:0,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.t += 1.0 / 60.0;
@@ -1532,6 +1533,7 @@ impl H {
             charging:self.power.1,
             network:self.network,
             idle_seconds:self.system_idle,
+            screen:self.screen,
             screen_locked:self.screen_locked,
             unlock_version:self.unlock_version,
             fullscreen_hidden:self.fullscreen && self.app.settings.hide_fullscreen,
@@ -10431,6 +10433,35 @@ fn unlock_greeting_waits_for_the_desktop_and_works_in_minimal_mode() {
     h.frame(vec![]);
     assert!(h.app.effective_minimal());
     assert!(!h.app.companion.greeting(h.t));
+}
+
+#[test]
+fn crowded_resident_unlock_label_keeps_every_glyph_inside_the_clip() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.island_shape = crate::model::IslandShape::Pill;
+    h.app.settings.unlock_feedback = true;
+    h.app.settings.show_battery = true;
+    h.app.settings.show_clock = true;
+    h.app.weather.snapshot = Some(crate::weather::Snapshot { temp: 4.0, ..Default::default() });
+    h.quota_accounts(5);
+    h.power = (Some(80), false);
+    h.screen = Some(Rect::from_center_size(Pos2::new(WIN_W / 2.0, WIN_H / 2.0), Vec2::new(340.0, WIN_H)));
+    for _ in 0..60 { h.frame(vec![]); }
+    h.unlock_version = 1;
+    let mut visible_frames = 0;
+    for _ in 0..160 {
+        h.frame(vec![]);
+        for shape in &h.shapes {
+            if let egui::Shape::Text(text) = &shape.shape {
+                if text.galley.text() != "已解锁" { continue; }
+                let bounds = text.visual_bounding_rect();
+                assert!(shape.clip_rect.contains_rect(bounds), "{bounds:?} exceeds {:?}", shape.clip_rect);
+                visible_frames += 1;
+            }
+        }
+    }
+    assert!(visible_frames > 100, "解锁文字应完整显示至动画结束");
 }
 
 #[test]

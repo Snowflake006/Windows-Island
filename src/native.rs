@@ -988,6 +988,14 @@ impl Window {
 
     /// 交付一帧预乘 RGBA。画面无效时返回 None，请求一张新的整帧。
     pub fn present_readback(&mut self, size: [usize; 2], rgba: &[u8], region: Option<eframe::egui_wgpu::capture::ReadbackRegion>) -> Option<bool> {
+        self.present_readback_inner(size, rgba, region, false)
+    }
+
+    pub fn present_unlock_readback(&mut self, size: [usize; 2], rgba: &[u8]) -> Option<bool> {
+        self.present_readback_inner(size, rgba, None, true)
+    }
+
+    fn present_readback_inner(&mut self, size: [usize; 2], rgba: &[u8], region: Option<eframe::egui_wgpu::capture::ReadbackRegion>, resuming: bool) -> Option<bool> {
         if !self.wants_frames() { return Some(false); }
         if size.contains(&0) || rgba.len() != size[0] * size[1] * 4 { return None; }
         if let Some(region) = region {
@@ -1021,6 +1029,7 @@ impl Window {
                             return Some(true);
                         }
                         Ok(false)=>return None,
+                        Err(_) if resuming => return None,
                         Err(error)=>{
                             layered.detach(self.hwnd);
                             glass_diagnostic(&format!("渲染兼容：首帧无法交给分层窗口，回到轮廓裁剪：{error:?}"));
@@ -1049,6 +1058,7 @@ impl Window {
                 }
                 result
             }
+            Err(_) if resuming => None,
             Err(error)=>{
                 glass_diagnostic(&format!("渲染兼容：分层窗口不可用，回到轮廓裁剪：{error:?}"));
                 layered.detach(self.hwnd);
@@ -1066,7 +1076,9 @@ impl Window {
 
     pub fn resume_after_unlock(&mut self) {
         if let Layering::Active(layered) = &mut self.layering {
-            layered.sync(self.hwnd, true);
+            let _ = layered.resume(self.hwnd);
+        } else if self.opaque_surface {
+            self.layering = Layering::Starting(None);
         } else {
             let _ = enable_alpha_composition(self.hwnd);
         }
