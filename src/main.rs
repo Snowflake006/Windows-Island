@@ -77,6 +77,10 @@ struct Shell {
     tray_opening:Option<(app::Unread,std::sync::mpsc::Receiver<Result<messenger::Target,OpenError>>)>,
     #[cfg(windows)]
     hidden: bool,
+    #[cfg(windows)]
+    last_unlock: u64,
+    #[cfg(windows)]
+    recovery_until: Option<Instant>,
     /// 毛玻璃皮肤的背景亮度采样（仅毛玻璃皮肤运行）。
     #[cfg(windows)]
     backdrop: Option<daozai::backdrop::Sampler>,
@@ -418,6 +422,8 @@ impl Shell {
             #[cfg(windows)] opening_messenger:None,
             #[cfg(windows)] tray_opening:None,
             #[cfg(windows)] hidden:false,
+            #[cfg(windows)] last_unlock:0,
+            #[cfg(windows)] recovery_until:None,
             #[cfg(windows)] backdrop:None,
             #[cfg(windows)]
             native,
@@ -557,12 +563,12 @@ impl Shell {
         #[cfg(not(windows))]
         let (backdrop,glass_blur)=(None,false);
         #[cfg(windows)]
-        let screen_locked=daozai::system::screen_locked();
+        let (screen_locked, unlock_version)=daozai::system::session_state();
         #[cfg(not(windows))]
-        let screen_locked=false;
+        let (screen_locked, unlock_version)=(false, 0);
         Env {
             companion: {#[cfg(windows)]{self.companion.as_mut().map_or_else(Default::default,daozai::companion::Service::snapshot)} #[cfg(not(windows))]{Default::default()}},
-            unlock_version: {#[cfg(windows)]{daozai::native::unlock_version()} #[cfg(not(windows))]{0}},
+            unlock_version,
             t: self.t0.elapsed().as_secs_f64(),
             clock,
             today,
@@ -934,6 +940,18 @@ impl eframe::App for Shell {
         }
         mark!("消息客户端");
         let env = self.env(ctx);
+        #[cfg(windows)]
+        let just_unlocked = !env.screen_locked && env.unlock_version != self.last_unlock;
+        #[cfg(windows)]
+        if just_unlocked {
+            self.last_unlock = env.unlock_version;
+            self.recovery_until = Some(Instant::now() + Duration::from_millis(500));
+            self.readback_at = None;
+            self.layered_capture_bounds = egui::Rect::NOTHING;
+            self.placement_at = PollClock::default();
+            if let Some(window) = &mut self.native { window.resume_after_unlock(); }
+            ctx.request_repaint();
+        }
         mark!("环境");
         #[cfg(windows)]
         if self.native.as_ref().is_some_and(|w|w.page_scroll_cancelled()) {self.app.cancel_page_scroll();}
@@ -1073,7 +1091,7 @@ impl eframe::App for Shell {
             native.begin_crop_frame(_frame.root_gl_front_ready);
             // 兼容渲染：读回的画面交给分层窗口，边缘保留抗锯齿。画面变化（或有其他输入）时才请求下一次读回，
             // 读回完成本身触发的那一帧若画面没变就停下，静止时不会一直空转。
-            if native.wants_frames() {
+            if native.wants_frames() && !env.screen_locked && !self.hidden {
                 let (shot,other_input)=ctx.input(|i|(
                     i.events.iter().rev().find_map(|e| match e {
                         egui::Event::Screenshot { image, user_data, .. } => {
@@ -1086,6 +1104,10 @@ impl eframe::App for Shell {
                     }),
                     i.events.iter().any(|e|!matches!(e,egui::Event::Screenshot{..})),
                 ));
+                let recovering = self.recovery_until.is_some_and(|until| Instant::now() < until);
+                // A frame queued before unlock, or a blank surface while DWM resumes, must not replace the last good frame.
+                let shot = shot.filter(|(image, _)| !just_unlocked && (!recovering
+                    || image.as_raw().chunks_exact(4).any(|pixel| pixel[..3] != [0, 0, 0])));
                 let result = shot.as_ref().and_then(|(image, region)| {
                     let start = Instant::now();
                     let result = native.present_readback(image.size, image.as_raw(), *region);
@@ -1093,7 +1115,8 @@ impl eframe::App for Shell {
                     result
                 });
                 let retry_full = shot.is_some() && result.is_none();
-                let startup_capture=(!self.hidden && native.waiting_for_first_layered_frame())
+                if result.is_some() { self.recovery_until = None; }
+                let startup_capture=(native.waiting_for_first_layered_frame() || recovering && result.is_none())
                     .then(||self.frame_at+Duration::from_secs_f64(1.0/60.0));
                 // 若首张截图没产生回调，也继续尝试，直到正常交接或走轮廓回退。
                 if let Some(deadline)=startup_capture {schedule_repaint(ctx,deadline.saturating_duration_since(Instant::now()));}

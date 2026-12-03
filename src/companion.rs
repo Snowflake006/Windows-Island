@@ -124,7 +124,8 @@ impl App {
         self.companion.greeting_seconds=self.settings.unlock_seconds as f64+0.2;
         self.companion.max_icons=self.settings.companion_max_icons as usize;
         if !self.settings.unlock_feedback{self.companion.unlock=env.unlock_version;self.companion.unlock_at=None;}
-        self.companion.update(&env.companion,self.t,if self.settings.unlock_feedback{env.unlock_version}else{self.companion.unlock});
+        let unlock = if env.screen_locked || env.fullscreen_hidden { self.companion.unlock } else { env.unlock_version };
+        self.companion.update(&env.companion, self.t, unlock);
         if !self.settings.companion_bar || !self.settings.companion_todos || self.companion.has_active_agent(self.t) {
             self.companion.idle=None;
             self.companion.idle_second=None;
@@ -193,7 +194,7 @@ impl App {
                 let galley=fonts.layout_no_wrap("已解锁".into(),theme::font(11.0,W::Semibold),Color32::WHITE);
                 galley.size().x.max(galley.mesh_bounds.right())
             })+1.0/ctx.pixels_per_point();
-            return label+if self.companion.snapshot.unlock_hint=="face"{24.0+AGENT_GAP}else{0.0};
+            return label + 24.0 + AGENT_GAP;
         }
         match self.resident_agents(){
             []=>{
@@ -297,17 +298,6 @@ impl App {
         if self.companion.greeting(self.t){
             let age=(self.t-self.companion.unlock_at.unwrap()) as f32;
             let a=(age/0.24).min(1.0)*((self.companion.greeting_duration() as f32-age)/0.35).min(1.0);let cc=c.faded(a);
-            // A small smile grows into the island, sharing its easing and blue accent.
-            let frame=((age/0.05) as usize).min(13);
-            let key=format!("hello-{frame}");
-            if self.companion.snapshot.unlock_hint=="face" && !self.companion.textures.contains_key(&key){
-                if let Ok(img)=image::open(crate::model::config_dir().join("companion").join(format!("{key}.png"))){let rgba=img.into_rgba8();let size=[rgba.width() as usize,rgba.height() as usize];self.companion.textures.insert(key.clone(),c.ui.ctx().load_texture(&key,egui::ColorImage::from_rgba_unmultiplied(size,rgba.as_raw()),Default::default()));}
-            }
-            if let Some(texture)=self.companion.textures.get(&key).filter(|_|self.companion.snapshot.unlock_hint=="face"){
-                cc.painter.image(texture.id(),cc.rect(x,3.0,24.0,24.0),egui::Rect::from_min_max(egui::Pos2::ZERO,egui::pos2(1.0,1.0)),Color32::WHITE);
-                cc.text(x+24.0+AGENT_GAP,19.0,"已解锁",11.0,W::Semibold,theme::WHITE,H::Left);return;
-            }
-            if self.companion.snapshot.unlock_hint!="face" {cc.text(x,19.0,"已解锁",11.0,W::Semibold,theme::WHITE,H::Left);return;}
             let xx=x+12.0;let yy=15.0;let k=0.82+0.18*crate::anim::smoothstep(0.0,0.5,age);
             let cc=cc.scaled(xx,yy,k);cc.circle(xx-4.0,yy-3.0,1.2,theme::BLUE);cc.circle(xx+4.0,yy-3.0,1.2,theme::BLUE);
             let points=(0..=16).map(|i|{let u=i as f32/16.0;cc.pos(xx-6.0+12.0*u,yy+2.0+3.5*(u*std::f32::consts::PI).sin())}).collect();

@@ -2342,7 +2342,7 @@ impl App {
         self.island_lyric_layout=Some(galley);
     }
 
-    pub(crate) fn effective_minimal(&self)->bool {(self.settings.minimal || self.browser_minimal_active) && !(self.settings.companion_bar && self.companion.greeting(self.t))}
+    pub(crate) fn effective_minimal(&self)->bool {(self.settings.minimal || self.browser_minimal_active) && !self.companion.greeting(self.t)}
     pub(crate) fn pet_enabled(&self)->bool {self.settings.pet && !self.effective_minimal() && !self.side()}
     pub(crate) fn pet_space(&self)->f32 {if self.pet_enabled(){44.0}else{0.0}}
     fn lyric_focus_space(&self)->f32 {if self.pomo.running{crate::focus_bar::LYRIC_WIDTH+10.0}else{0.0}}
@@ -3479,7 +3479,11 @@ impl App {
             (panel.center().x-width/2.0,panel.bottom())
         }else{
             let right=panel.right()+self.notice_width.pos;
-            let y=if self.notice.is_some() && !self.compact_notices(){panel.center().y-BAR_H/2.0}else{panel.top()};
+            let y = if self.notice.is_some() && !self.compact_notices() {
+                panel.center().y - height / 2.0
+            } else {
+                panel.top() + self.resident_header_offset(self.progress())
+            };
             (if !self.side() || right+width<=bounds.right(){right}else{panel.left()-width},y)
         };
         Some(Rect::from_min_size(Pos2::new(x,y),Vec2::new(width,height)))
@@ -3555,7 +3559,12 @@ impl App {
         // 每个来源图标右上角一个小红点，不显示数字。
         for k in 0..sources.len()+health.len() {let (x,y)=at(k);c.circle(x+8.0,y-7.0,2.6,Color32::from_rgb(255,59,48));}
         let length=self.unread_stack_len(horizontal);
-        let messenger_length=if icons==sources.len(){length}else{sources.len() as f32*step+if horizontal{5.0}else{3.0}};
+        let messenger_length = if icons == sources.len() {
+            length
+        } else {
+            let (x, y) = at(sources.len());
+            (if horizontal { x } else { y }) - step / 2.0
+        };
         let (w,h)=if horizontal {(messenger_length,BAR_H)}else{(32.0,messenger_length)};
         if count==1 {
             let u=self.pending_messengers[0];

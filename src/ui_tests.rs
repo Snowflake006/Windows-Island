@@ -1481,6 +1481,7 @@ struct H {
     network: Option<bool>,
     system_idle: Option<f64>,
     screen_locked: bool,
+    unlock_version: u64,
     fullscreen: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
@@ -1503,7 +1504,7 @@ impl H {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
         app.companion.panel = false;
-        Self { ctx, app, companion: Default::default(), t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, companion: Default::default(), t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,unlock_version:0,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.t += 1.0 / 60.0;
@@ -1532,6 +1533,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
+            unlock_version:self.unlock_version,
             fullscreen_hidden:self.fullscreen && self.app.settings.hide_fullscreen,
             browser_at_top:self.browser_at_top,
             ..Default::default()
@@ -10385,6 +10387,48 @@ fn messenger_notifications_keep_separate_badges_until_the_client_is_viewed(){
     h.app.receive_wechat_reminder();h.app.receive_wechat_reminder();
     assert_eq!(sources(&h),[Messenger::Wechat]);
     h.app.settings.wechat_notifications=false;h.frame(vec![]);assert!(h.app.pending_messengers.is_empty());
+}
+
+#[test]
+fn collapsed_wechat_badge_aligns_with_the_pill_and_accepts_clicks() {
+    use crate::app::{Cmd, Messenger, Unread};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.island_shape = crate::model::IslandShape::Pill;
+    h.app.settings.wechat_notifications = true;
+    h.app.receive_wechat_reminder_from(123, 456);
+    for _ in 0..360 { h.frame(vec![]); }
+    let badge = h.ctx.read_response(egui::Id::new(("card", true, "微信"))).unwrap().rect;
+    let win = Rect::from_min_size(Pos2::ZERO, Vec2::new(WIN_W, WIN_H));
+    let panel = h.app.island_rect(win, h.app.w.pos, h.app.h.pos);
+    assert!((badge.center().y - panel.center().y).abs() < 1.0);
+    h.click(badge.center());
+    assert!(h.cmds.contains(&Cmd::ViewMessenger(Unread{source:Messenger::Wechat,pid:123,window:456})));
+    h.app.viewed_client(Messenger::Wechat, 123);
+    h.frame(vec![]);
+    assert!(h.app.pending_messengers.is_empty());
+}
+
+#[test]
+fn unlock_greeting_waits_for_the_desktop_and_works_in_minimal_mode() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.unlock_feedback = true;
+    h.app.settings.companion_bar = false;
+    h.app.settings.minimal = true;
+    h.screen_locked = true;
+    h.unlock_version = 1;
+    h.frame(vec![]);
+    assert!(!h.app.companion.greeting(h.t));
+    h.screen_locked = false;
+    for _ in 0..32 { h.frame(vec![]); }
+    assert!(h.app.companion.greeting(h.t));
+    assert!(!h.app.effective_minimal());
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "已解锁")));
+    h.t += 10.0;
+    h.frame(vec![]);
+    assert!(h.app.effective_minimal());
+    assert!(!h.app.companion.greeting(h.t));
 }
 
 #[test]

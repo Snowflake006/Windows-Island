@@ -370,6 +370,16 @@ unsafe extern "system" fn subclass(
         }
         return result;
     }
+    if msg == WM_WTSSESSION_CHANGE && matches!(wp.0 as u32, WTS_SESSION_LOCK | WTS_SESSION_UNLOCK) {
+        let locked = wp.0 as u32 == WTS_SESSION_LOCK;
+        crate::system::session_change(locked);
+        if !locked {
+            DISPLAY_CHANGED.store(true, Ordering::Relaxed);
+        }
+        FG_CONTEXT.with_borrow(|context| {
+            if let Some(ctx) = context { ctx.request_repaint_of(eframe::egui::ViewportId::ROOT); }
+        });
+    }
     if msg==WM_DISPLAYCHANGE || (msg==WM_SETTINGCHANGE && wp.0==SPI_SETWORKAREA.0 as usize) {
         DISPLAY_CHANGED.store(true,Ordering::Relaxed);
     }
@@ -743,7 +753,7 @@ impl Window {
                 WINEVENT_OUTOFCONTEXT,
             )
         };
-        if !hook.is_invalid(){FG_CONTEXT.set(Some(cc.egui_ctx.clone()));}
+        FG_CONTEXT.set(Some(cc.egui_ctx.clone()));
         // 区域用哨兵值：首帧（包括启动即隐藏的空区域）也必须真正调用 SetWindowRgn，
         // 否则整块透明画布会挡住下层程序的点击。
         let backend=cc.wgpu_render_state.as_ref().map(|state|state.adapter.get_info().backend);
@@ -993,8 +1003,8 @@ impl Window {
         } else if self.outline.polygons.is_empty() {
             return None;
         }
+        if real && !rgba.chunks_exact(4).any(|pixel| pixel[3] != 0) { return None; }
         if matches!(self.layering,Layering::Starting(_) | Layering::Pending) {
-            if real && !rgba.chunks_exact(4).any(|pixel|pixel[3]!=0) {return None;}
             match crate::layered::Layered::new() {
                 Ok(mut layered)=>{
                     let target = capture::Target { hwnd: layered.display(), name: "岛仔分层显示窗口" };
@@ -1052,6 +1062,14 @@ impl Window {
     pub fn logical_origin(&self,scale:f32)->Option<eframe::egui::Pos2>{
         let r=self.canvas_rect()?;
         Some(eframe::egui::pos2(r.left as f32/scale,r.top as f32/scale))
+    }
+
+    pub fn resume_after_unlock(&mut self) {
+        if let Layering::Active(layered) = &mut self.layering {
+            layered.sync(self.hwnd, true);
+        } else {
+            let _ = enable_alpha_composition(self.hwnd);
+        }
     }
 
     pub fn take_display_change(&self)->bool {DISPLAY_CHANGED.swap(false,Ordering::Relaxed)}
@@ -1274,8 +1292,8 @@ impl Drop for Window {
             let _ = RemoveWindowSubclass(self.hwnd, Some(subclass), SUBCLASS_ID);
             if !self.hook.is_invalid() {
                 let _ = UnhookWinEvent(self.hook);
-                FG_CONTEXT.set(None);
             }
+            FG_CONTEXT.set(None);
         }
     }
 }
@@ -1926,8 +1944,6 @@ mod tests {
     }
 }
 
-static UNLOCK_VERSION:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-pub fn unlock_version()->u64 {UNLOCK_VERSION.load(std::sync::atomic::Ordering::Relaxed)}
 #[link(name="wtsapi32")]
 extern "system" {
     fn WTSRegisterSessionNotification(hwnd:*mut std::ffi::c_void,flags:u32)->i32;
