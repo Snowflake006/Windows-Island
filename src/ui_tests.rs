@@ -10402,8 +10402,10 @@ fn collapsed_wechat_badge_aligns_with_the_pill_and_accepts_clicks() {
     let win = Rect::from_min_size(Pos2::ZERO, Vec2::new(WIN_W, WIN_H));
     let panel = h.app.island_rect(win, h.app.w.pos, h.app.h.pos);
     assert!((badge.center().y - panel.center().y).abs() < 1.0);
+    h.hover(badge.center(), 0.7);
     h.click(badge.center());
-    assert!(h.cmds.contains(&Cmd::ViewMessenger(Unread{source:Messenger::Wechat,pid:123,window:456})));
+    assert!(h.cmds.contains(&Cmd::ViewMessenger(Unread{source:Messenger::Wechat,pid:123,window:456})),
+        "悬停提示显示后仍可点击微信标记");
     h.app.viewed_client(Messenger::Wechat, 123);
     h.frame(vec![]);
     assert!(h.app.pending_messengers.is_empty());
