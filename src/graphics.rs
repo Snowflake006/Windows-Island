@@ -162,7 +162,12 @@ fn run_efficient(
             && daozai::sdk_spike::LocalPlugins::startup_material(&daozai::model::config_dir().join("local-plugins"));
         #[cfg(not(feature = "sdk-js"))]
         let installed = false;
-        daozai::material::configure_startup(&mut options, true, debug || installed);
+        #[cfg(feature = "sdk-js")]
+        let lens = !daozai::material::falling_back()
+            && builtin_lens_selected(&daozai::model::Settings::load());
+        #[cfg(not(feature = "sdk-js"))]
+        let lens = false;
+        daozai::material::configure_startup(&mut options, true, debug || lens || installed);
     }
     daozai::renderer::set_compat_active(true);
     let mut errors = Vec::new();

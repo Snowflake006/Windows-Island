@@ -1188,7 +1188,7 @@ impl eframe::App for Shell {
                     i.events.iter().any(|e|!matches!(e,egui::Event::Screenshot{..})),
                 ));
                 let recovery = self.recovery_started.filter(|at| at.elapsed() < Duration::from_secs(1));
-                let fresh_capture = recovery.map(|started| started + Duration::from_millis(17));
+                let fresh_capture = recovery.map(|started| started + self.interaction_interval.max(Duration::from_millis(17)));
                 let shot = shot.filter(|(image, region, capture)| fresh_capture.is_none_or(|earliest| {
                     // Ordinary requests made before unlock can have a deadline at most one frame later.
                     region.is_none() && capture.is_some_and(|deadline| deadline >= earliest)
