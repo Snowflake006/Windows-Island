@@ -169,9 +169,9 @@ fn script(drag: PathBuf) -> Vec<Act> {
         Wait(0.15),
         Click,
         Wait(0.9),
-        Move(p(78.0, 109.0), 0.45),
+        Move(p(180.0, 43.0), 0.45),
         Wait(0.2),
-        Click, // 加一个
+        Click, // 输入待办
         Wait(0.5),
         Type("写"),
         Wait(0.12),
@@ -181,7 +181,7 @@ fn script(drag: PathBuf) -> Vec<Act> {
         Wait(0.5),
         Enter,
         Wait(0.9),
-        Move(p(212.0, 46.0), 0.45),
+        Move(p(136.0, 64.5), 0.45),
         Wait(0.2),
         Click, // 勾掉
         Wait(1.4),
@@ -436,6 +436,7 @@ fn main() {
         let env = Env {
             companion: Default::default(), unlock_version: 0,
             t,
+            interaction_interval: std::time::Duration::from_secs_f64(1.0 / FPS),
             clock: format!("{:02}:{:02}", total / 3600, total / 60 % 60),
             today: "2026-10-28".into(),
             date: "10月28日 周三".into(),

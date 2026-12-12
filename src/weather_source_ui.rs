@@ -429,8 +429,8 @@ impl App {
             settings_card(ui,|ui|{
                 ui.hyperlink_to("天气数据来自 QWeather","https://www.qweather.com/");
                 let(a,b)=self.weather_source.runtime.stamps();
-                settings_hint(ui,&format!("实况更新：{} · 预报更新：{}",updated_at(a),updated_at(b)));
-                settings_hint(ui,"实况约 60 分钟、预报约 6 小时刷新。降水概率为日夜较高值。");
+                settings_hint(ui,&crate::tr!("实况更新：{} · 预报更新：{}", "Current update: {} · Forecast update: {}";updated_at(a),updated_at(b)));
+                settings_hint(ui,crate::tr!("实况约每小时刷新，七日预报约每 6 小时刷新。逐小时预报在查看时获取，当前城市的预报缓存 1 小时。", "Current conditions refresh about hourly and the seven-day forecast about every six hours. Hourly forecasts are fetched when viewed and cached for one hour for the current city."));
                 if let Some(e)=self.weather_source.runtime.error {settings_hint(ui,e.text());}
                 if let Some(s)=&self.weather.snapshot {for attribution in &s.attributions {ui.label(attribution);}}
             });

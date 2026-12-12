@@ -102,8 +102,7 @@ fn small_memory_blocks(descriptor:eframe::wgpu::DeviceDescriptor<'static>)->efra
     eframe::wgpu::DeviceDescriptor{memory_hints:eframe::wgpu::MemoryHints::MemoryUsage,required_limits,..descriptor}
 }
 
-/// 兼容渲染优先用 Direct3D 12（Windows 原生、睡眠唤醒与换屏处理最稳）；
-/// 设备不支持时再退到 Vulkan。两者都不经过显卡的 OpenGL 驱动。
+/// 兼容渲染先尝试 Direct3D 12，再依次使用 Vulkan 和 OpenGL。
 fn launch_compatible(options:eframe::NativeOptions,launch:&mut impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
     launch_compatible_with(daozai::renderer::compat_prefers_vulkan(),options,launch)
 }
@@ -203,6 +202,14 @@ fn run_efficient(
     Err(eframe::Error::AppCreation(format!("无法启动核显或软件渲染：{}", errors.join("；")).into()))
 }
 
+#[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+pub(crate) fn builtin_lens_selected(settings: &daozai::model::Settings) -> bool {
+    settings.skin == daozai::model::Skin::GlassLens
+        && !daozai::sdk_spike::LocalPlugins::startup_has_selected_skin(
+            &daozai::model::config_dir().join("local-plugins"),
+        )
+}
+
 /// 排障时 `wgpu` 走正常的兼容后端顺序，`vulkan` 只尝试 Vulkan。
 fn run_with_renderer(renderer:&str,options:eframe::NativeOptions,mut launch:impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
     let renderer=renderer.trim();
@@ -220,10 +227,13 @@ fn run_with_renderer(renderer:&str,options:eframe::NativeOptions,mut launch:impl
     }
     let forced=renderer.eq_ignore_ascii_case("wgpu");
     #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
-    let compat_enabled=daozai::renderer::compat_requested();
+    let (compat_enabled, lens) = {
+        let settings = daozai::model::Settings::load();
+        (settings.render_compat, !daozai::material::falling_back() && builtin_lens_selected(&settings))
+    };
     #[cfg(not(all(windows, feature = "sdk-js", feature = "sdk-material")))]
-    let compat_enabled=!forced && daozai::renderer::compat_requested();
-    let compat_first=forced || compat_enabled;
+    let (compat_enabled, lens) = (!forced && daozai::renderer::compat_requested(), false);
+    let compat_first=forced || compat_enabled || lens;
     #[cfg(all(windows, feature = "sdk-material"))]
     let options={
         let mut options=options;
@@ -233,7 +243,7 @@ fn run_with_renderer(renderer:&str,options:eframe::NativeOptions,mut launch:impl
             && daozai::sdk_spike::LocalPlugins::startup_material(&daozai::model::config_dir().join("local-plugins"));
         #[cfg(not(feature="sdk-js"))]
         let installed=false;
-        daozai::material::configure_startup(&mut options,compat_first,debug || installed);
+        daozai::material::configure_startup(&mut options,compat_first,debug || lens || installed);
         options
     };
     run_with(compat_first,options,launch)

@@ -62,6 +62,64 @@ def metadata(vid, pid, page, usage, path="control", interface=1):
 
 
 class MouseReceiversTests(unittest.TestCase):
+    def test_aw610m_uses_interrupt_reports_on_the_confirmed_wireless_interface(self):
+        status_reply = bytes.fromhex("00 C0 0A 04 00 01 46 01 00 EC 02 42") + bytes(53)
+        unready = bytes.fromhex("00 C0 0A 03 00 01 FA 03")
+        rows = [
+            metadata(0x0461, 0x4EC0, 0xFF00, 1, "battery", 2),
+            metadata(0x0461, 0x4EC0, 1, 2, "mouse", 0),
+            metadata(0x0461, 0x4E9D, 0xFF00, 1, "cable", 2),
+        ]
+        device = FakeDevice(65, 65, [unready, status_reply[1:]])
+        device.caps["feature"] = 0
+        gateway = SimpleNamespace(enumerate=lambda *_: rows, device=lambda: device)
+        with patch.object(mouse_receivers, "hid", gateway):
+            provider = mouse_receivers.AlienwareAw610mProvider()
+            result, = provider.poll()
+            self.assertEqual((result.name, result.level, result.charging, result.kind),
+                             ("Alienware AW610M", 66, True, "mouse"))
+            self.assertEqual(device.opened, [b"battery"])
+            self.assertEqual(device.writes, [bytes.fromhex("00 C0 0A") + bytes(62)])
+            self.assertEqual(device.closed, 1)
+            rows.append(dict(rows[0], path=b"duplicate"))
+            self.assertEqual(provider.poll(), [])
+            self.assertEqual(device.opened, [b"battery"])
+
+    def test_mt760mini_reads_the_reported_connection_only(self):
+        row = metadata(0x24AE, 0x1871, 0xFF00, 0x000E)
+        device = FakeDevice(32, 32, [bytes.fromhex("BA 01 01 2D") + bytes(28)])
+        hid = SimpleNamespace(enumerate=lambda *_: [row], device=lambda: device)
+        with patch.object(mouse_receivers, "hid", hid), patch.object(mouse_receivers, "sleep"):
+            provider = mouse_receivers.RapooMt760MiniProvider()
+            self.assertEqual(provider.poll(), [])
+            row["rapoo_ba_report_verified"] = True
+            status, = provider.poll()
+            self.assertEqual((status.name, status.level, status.charging), ("雷柏 MT760mini", 45, False))
+            self.assertEqual(device.writes, [bytes.fromhex("BA A5 AA") + bytes(29)])
+            row["interface_number"] = 0
+            self.assertEqual(provider.poll(), [])
+            self.assertEqual(len(device.writes), 1)
+
+    def test_em905_pairs_only_verified_collections_and_reports_coarse_charge(self):
+        cmd = metadata(0x25A7, 0xFA93, 0xFF02, 2, "cmd")
+        rep = metadata(0x25A7, 0xFA93, 0xFF01, 0, "rep")
+        rows = [cmd, rep]
+        hid = SimpleNamespace(enumerate=lambda *_: rows)
+        frame = bytes.fromhex("09 04 00 00 00 02 09 00 00 00 00 00 00 00 00 00 3D")
+        with patch.object(mouse_receivers, "hid", hid):
+            provider = mouse_receivers.DareuEm905Provider()
+            with patch.object(provider, "_read", return_value=mouse_receivers.areson.parse_reply(frame)) as read:
+                self.assertEqual(provider.poll(), [])
+                cmd["em905_report_verified"] = rep["em905_report_verified"] = True
+                status, = provider.poll()
+                self.assertEqual((status.name, status.level, status.charging, status.approx), ("达尔优 EM905 双模", 90, False, "about 90%"))
+                rows.append(dict(cmd, path=b"other"))
+                self.assertEqual(provider.poll(), [])
+                rows.pop()
+                cmd["product_id"] = 0xFA94
+                self.assertEqual(provider.poll(), [])
+                read.assert_called_once_with(b"cmd", b"rep")
+
     def test_gm01_uses_the_battery_collection_and_leaves_charging_unknown(self):
         response = bytes.fromhex("4B 80 27 06 00 00 00 00 01 32") + bytes(54)
         device = FakeDevice(64, 64, [b"\x54" + bytes(63), response])
@@ -132,6 +190,52 @@ class MouseReceiversTests(unittest.TestCase):
             result, = mouse_receivers.RapooVt9AirProvider().poll()
         self.assertEqual(result.level, 94)
         self.assertEqual(len(device.writes), 6)
+        self.assertEqual({frame[1] for frame in device.writes}, {0})
+
+    def test_rapoo_vt9_air_remembers_the_live_connection_and_recovers_after_it_changes(self):
+        row = metadata(0x24AE, 0x1200, 0xFF00, 0x000E)
+        device = FakeDevice(32, 32, [])
+        hid = SimpleNamespace(enumerate=lambda *_: [row], device=lambda: device)
+        provider = mouse_receivers.RapooVt9AirProvider()
+        with patch.object(mouse_receivers, "hid", hid), patch.object(mouse_receivers, "sleep"):
+            for connection, expected in ((0xA5, [0, 0xA5]), (0xA5, [0xA5]),
+                                         (2, [0xA5, 0, 2]), (2, [2]), (0, [2, 0])):
+                device.writes.clear()
+                replies = iter([b"\x02\x00"] * 3 + [b"\x01\x02\x64"])
+                device.get_input_report = lambda *_: (
+                    next(replies) if device.writes[-1][1] == connection else b"\x00\x00"
+                )
+                status, = provider.poll()
+                self.assertEqual((status.level, status.charging), (100, True))
+                self.assertEqual([frame[1] for frame in device.writes], expected)
+
+    def test_rapoo_retries_another_connection_on_the_next_poll_after_io_failure(self):
+        row = metadata(0x24AE, 0x1200, 0xFF00, 0x000E)
+        for failure in ("read-timeout", "write-error", "short-write"):
+            with self.subTest(failure=failure):
+                class Device(FakeDevice):
+                    def write(self, data):
+                        size = super().write(data)
+                        if data[1] != 0x02 and failure == "write-error":
+                            raise OSError("写入失败")
+                        if data[1] != 0x02 and failure == "short-write":
+                            return size - 1
+                        return size
+
+                    def get_input_report(self, report_id, size):
+                        if self.writes[-1][1] != 0x02:
+                            raise TimeoutError("读取超时")
+                        return RAPOO_REPLY
+
+                device = Device(32, 32, [])
+                hid = SimpleNamespace(enumerate=lambda *_: [row], device=lambda: device)
+                provider = mouse_receivers.RapooVt9AirProvider()
+                with patch.object(mouse_receivers, "hid", hid), patch.object(mouse_receivers, "sleep"):
+                    levels = [[r.level for r in provider.poll()] for _ in range(4)]
+                    self.assertEqual(levels, [[], [], [94], [94]])
+                    self.assertEqual([query[1] for query in device.writes], [0, 0xA5, 2, 2])
+                    self.assertEqual(mouse_receivers.RapooVt9AirProvider().poll(), [])
+                    self.assertEqual(device.writes[-1][1], 0)
 
     def test_cloud_iii_s_only_writes_to_query_collections(self):
         command = metadata(0x03F0, 0x02CC, 0xFF13, 1, "command", 3)
@@ -168,7 +272,7 @@ class MouseReceiversTests(unittest.TestCase):
         self.assertEqual(device.closed, 1)
 
     def test_rapoo_other_passive_models_open_read_only(self):
-        for pid in (0x1417, 0x1466):
+        for pid in (0x1417, 0x1464, 0x1466, 0x14A2, 0x1B01, 0x1B0C, 0x1B0D, 0x1B15, 0x1B20, 0x1B21):
             with self.subTest(pid=pid):
                 row = dict(metadata(0x24AE, pid, 0xFF00, 2),
                            rapoo_passive_vt_report_verified=True)

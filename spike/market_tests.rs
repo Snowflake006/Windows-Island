@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn disk_image_cache_requires_a_content_hash() {
+    let hash = "ab".repeat(32);
+    assert!(valid_image_cache_key(&hash));
+    assert!(valid_image_cache_key(&format!("avatar-{hash}.png")));
+    assert!(valid_avatar_name("avatar-author.png"));
+    assert!(!valid_image_cache_key("avatar-author.png"));
+}
+
+#[test]
 fn pet_body_example_survives_local_and_market_install_and_draws_the_png() -> Result<()> {
     use super::super::appearance_assets::Kind;
     use eframe::egui;
@@ -182,7 +191,18 @@ fn gitee_contents_accepts_only_the_requested_bounded_file() -> Result<()> {
 }
 
 #[test]
-fn raw_fallback_requires_rate_limiting_and_the_same_gitee_file() -> Result<()> {
+fn raw_fallback_requires_a_transient_failure_and_the_same_gitee_file() -> Result<()> {
+    for status in [429, 502, 503, 504] {
+        let response = ureq::Response::new(status, "unavailable", "")?;
+        assert!(market_failure(ureq::Error::Status(status, response)).0);
+    }
+    for status in [401, 403, 404] {
+        let response = ureq::Response::new(status, "denied", "")?;
+        assert!(!market_failure(ureq::Error::Status(status, response)).0);
+    }
+    let error = std::io::Error::new(std::io::ErrorKind::TimedOut, "test timeout");
+    let (retry, detail) = market_failure(error.into());
+    assert!(retry && detail.contains("超时"));
     assert!(gitee_rate_limited(429, std::io::empty()));
     assert!(gitee_rate_limited(
         403,
@@ -781,6 +801,97 @@ fn wait_for_catalog_action(host: &mut LocalPlugins) {
         host.poll_market();
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+#[test]
+fn market_listings_only_notify_for_new_official_plugin_ids() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let index = Url::parse("http://127.0.0.1:1/catalog.json")?;
+    let cache = official_cache_path(&fixture.0, &index);
+    let entry = |id: &str, version: &str| {
+        json!({
+            "id": id, "name": id, "author": "测试作者", "version": version,
+            "size": 1, "sha256": "0".repeat(64)
+        })
+    };
+    let open = |entries: &[Value]| -> Result<LocalPlugins> {
+        fs::write(&cache, serde_json::to_vec(&json!({"format": CATALOG_FORMAT, "plugins": entries}))?)?;
+        let mut host = LocalPlugins::open(fixture.0.clone());
+        host.set_official_test_index(index.clone());
+        host.ensure_official_catalog();
+        Ok(host)
+    };
+
+    let original = entry("example.original", "1.0.0");
+    let host = open(&[original])?;
+    assert!(host.unread_market_listings().next().is_none());
+    drop(host);
+
+    let updated = entry("example.original", "1.1.0");
+    let host = open(std::slice::from_ref(&updated))?;
+    assert!(host.unread_market_listings().next().is_none());
+    drop(host);
+
+    let new = entry("example.new", "2.0.0");
+    let catalog = [updated.clone(), new.clone()];
+    for _ in 0..2 {
+        let host = open(&catalog)?;
+        assert_eq!(
+            host.unread_market_listings().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(),
+            ["example.new"],
+        );
+    }
+
+    use super::super::management_test::{click, frame, has_text};
+    use eframe::egui;
+
+    let mut host = open(&catalog)?;
+    let ctx = egui::Context::default();
+    crate::theme::load_fonts(&ctx);
+    let mut sidebar = |ui: &mut egui::Ui| {
+        let (_, row) = ui.allocate_exact_size(egui::vec2(160.0, 28.0), egui::Sense::click());
+        host.sidebar_market_listings(ui, &row);
+    };
+    assert!(has_text(&frame(&ctx, vec![], &mut sidebar), "上新"));
+    click(&ctx, "上新", &mut sidebar);
+    assert!(!has_text(&frame(&ctx, vec![], &mut sidebar), "上新"));
+    let market = frame(&ctx, vec![], |ui| {
+        host.manage(ui, true, true, true, #[cfg(feature = "sdk-material")] None);
+    });
+    assert!(has_text(&market, "发布时间"));
+    drop(host);
+    assert!(open(&catalog)?.unread_market_listings().next().is_none());
+
+    let mut revoked = entry("example.revoked", "1.0.0");
+    revoked["revoked"] = json!(["1.0.0"]);
+    assert!(open(&[updated.clone(), revoked])?.unread_market_listings().next().is_none());
+    let recovered = entry("example.revoked", "1.1.0");
+    let mut host = open(&[updated, new, recovered])?;
+    assert!(host.unread_market_listings().next().is_none());
+
+    let local = fixture.0.join("catalog.json");
+    fs::write(&local, serde_json::to_vec(&json!({
+        "format": CATALOG_FORMAT, "plugins": [entry("example.local", "1.0.0")]
+    }))?)?;
+    host.set_market_catalog(&local)?;
+    assert!(host.unread_market_listings().next().is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "需要连接官方集市，仅下载反馈中的插件包并校验摘要"]
+fn official_market_feedback_packages_match_the_catalog() -> Result<()> {
+    let index=official_index_url()?;
+    let bytes=download(&index,CATALOG_LIMIT)?;
+    let catalog=Catalog::parse("catalog.json".into(),Some(index.clone()),&bytes)?;
+    for name in ["我的日子","MiMo"] {
+        let entry=catalog.entries.iter().find(|entry|entry.name.to_lowercase().contains(&name.to_lowercase()))
+            .ok_or_else(||fail(&format!("目录中没有{name}")))?;
+        let raw=download_catalog_asset(&index,&entry.zip_name(),entry.size)?;
+        assert_eq!(raw.len() as u64,entry.size);
+        assert_eq!(sha256(&raw),entry.sha256);
+    }
+    Ok(())
 }
 
 #[test]
