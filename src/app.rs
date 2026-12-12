@@ -5305,7 +5305,6 @@ impl App {
             return;
         }
         // 页面内容横向滑动，右侧操作只随切页淡入淡出，避免滑过图钉。
-        let actions=header.shifted(-self.right_header_shift(),0.0);
         #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
         if page==4 && crate::sdk_spike::live_card(c){return;}
         match page {
