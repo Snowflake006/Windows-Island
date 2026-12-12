@@ -226,6 +226,8 @@ impl Default for Env {
     fn default() -> Self {
         Self {
             t: 0.0,
+            companion: Default::default(),
+            unlock_version: 0,
             interaction_interval: crate::display_layout::DEFAULT_INTERACTION_INTERVAL,
             clock: String::new(), today: String::new(), date: String::new(),
             battery: None, charging: false, network: None, cursor: None, desktop_cursor: None,
@@ -4142,7 +4144,8 @@ impl App {
             model::Skin::GlassLight=>(Color32::from_white_alpha(140),Color32::from_white_alpha(42)),
             model::Skin::Cream=>(Color32::from_white_alpha(155),Color32::from_rgba_unmultiplied(93,63,41,30)),
             model::Skin::Classic=>(Color32::from_white_alpha(84),Color32::from_white_alpha(14)),
-            model::Skin::GlassDark|model::Skin::Fluid=>(Color32::from_white_alpha(92),Color32::from_white_alpha(22)),
+            model::Skin::GlassDark|model::Skin::Fluid|model::Skin::GlassLens=>(Color32::from_white_alpha(92),Color32::from_white_alpha(22)),
+            model::Skin::StarRain|model::Skin::DeepSea=>(Color32::from_white_alpha(84),Color32::from_white_alpha(14)),
         };
         let key=([rect.left(),rect.top(),rect.right(),rect.bottom(),radius,feather].map(f32::to_bits),top,bottom);
         let mesh=painter.ctx().memory_mut(|memory|memory.caches.cache::<PillRimCache>().get(key));
@@ -4170,15 +4173,15 @@ impl App {
             if self.dock()!=model::Dock::Top && !pill {
                 for vertex in &mut mesh.vertices {vertex.pos=map.apply(vertex.pos);}
             }
-            painter.add(egui::Shape::mesh(mesh));
+            let fill = painter.add(egui::Shape::mesh(mesh));
             if pill {self.paint_pill_rim(painter,rect,radius,feather);}
-            return;
+            return fill;
         }
         if self.settings.island_shape==model::IslandShape::Pill {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
-            painter.rect_filled(rect,radius,self.glass_fill());
+            let fill = painter.rect_filled(rect,radius,self.glass_fill());
             self.paint_pill_rim(painter,rect,radius,feather);
-            return;
+            return fill;
         }
         let dock=self.dock();
         if dock!=model::Dock::Top {

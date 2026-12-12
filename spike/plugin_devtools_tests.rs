@@ -167,12 +167,11 @@ fn installed_data_changes_refresh_the_plugin_and_keep_its_state() -> Result<()> 
         // completed refresh, independently of the Windows runner's scheduling.
         host.tick_features(true, false, false, "2026-11-23");
         let deadline = Instant::now() + Duration::from_secs(20);
-        while host.jobs.values().any(|job| !job.result.is_finished()) {
+        while !host.jobs.is_empty() {
             assert!(Instant::now() < deadline, "等待插件刷新超时");
             std::thread::sleep(Duration::from_millis(5));
+            host.tick_features(true, false, false, "2026-11-23");
         }
-        host.tick_features(true, false, false, "2026-11-23");
-        assert!(host.jobs.is_empty());
     };
     settle(&mut host);
     assert_eq!(host.cards[ID], "自定义/5/初版");
