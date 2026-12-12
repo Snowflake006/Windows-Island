@@ -3097,7 +3097,7 @@ fn fullscreen_preferences_round_trip_independently() {
         std::fs::write(&path, format!("hide_fullscreen={}\n", hide as u8)).unwrap();
         let mut settings = crate::model::Settings::load();
         assert_eq!(settings.hide_fullscreen, hide);
-        assert!(settings.fullscreen_game_guard);
+        assert!(!settings.fullscreen_game_guard, "升级时保持原有全屏行为，游戏防误触需要主动开启");
         for guard in [false, true] {
             settings.fullscreen_game_guard = guard;
             settings.save();
@@ -3112,6 +3112,7 @@ fn fullscreen_hover_stays_closed_until_the_pointer_reenters() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = H::new();
     h.app.settings.hide_fullscreen = false;
+    h.app.settings.fullscreen_game_guard = true;
     h.fullscreen = true;
     let island = Pos2::new(WIN_W / 2.0, 12.0);
     h.hover(island, 0.8);
@@ -3309,6 +3310,7 @@ fn island_hotkey_respects_fullscreen_and_lock() {
         h.fullscreen = true;
         h.fullscreen_game = game;
         h.app.settings.hide_fullscreen = !game;
+        h.app.settings.fullscreen_game_guard = game;
         h.island_hotkey_pressed = true;
         h.frame(vec![]);
         assert!(!h.app.open);

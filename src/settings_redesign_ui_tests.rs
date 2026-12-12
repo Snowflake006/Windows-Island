@@ -188,7 +188,7 @@ fn click_through_settings_can_toggle_interaction_and_save_the_key() {
         let id = viewport.ids.this;
         let raw = egui::RawInput {
             viewport_id: id,
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 450.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 800.0))),
             viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
             events: std::mem::take(&mut *input.lock().unwrap()),
             ..Default::default()
@@ -228,17 +228,7 @@ fn click_through_settings_can_toggle_interaction_and_save_the_key() {
         }).expect("鼠标穿透开关应出现在通用设置")
     };
     let _ = frame(&mut h);
-    let mut general = frame(&mut h);
-    for _ in 0..16 {
-        let title = crate::tr!("鼠标穿透", "Mouse click-through");
-        if visible_label(&general, title).is_some_and(|pos| pos.y < 330.0) { break; }
-        *events.lock().unwrap() = vec![
-            egui::Event::PointerMoved(egui::pos2(480.0, 300.0)),
-            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -85.0), modifiers: egui::Modifiers::NONE },
-        ];
-        general = frame(&mut h);
-    }
-    general = frame(&mut h);
+    let general = frame(&mut h);
     assert!(h.app.active_mouse_passthrough_key().is_none());
     let enabled = click(&mut h, toggle(&general));
     assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
